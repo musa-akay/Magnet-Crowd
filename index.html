@@ -22,8 +22,11 @@
   #card p { margin: 6px 0; }
   #card .big { font-size: 22px; font-weight: 800; }
   #card button { margin-top: 18px; padding: 14px 34px; border: 0; border-radius: 999px; font: 800 18px system-ui, sans-serif; color: #fff; background: #1F6BFF; cursor: pointer; box-shadow: 0 6px 0 #1550c4; }
+  #card button:disabled { opacity: .45; cursor: default; }
   #card button:active { transform: translateY(4px); box-shadow: 0 2px 0 #1550c4; }
   #card .key { opacity: .55; font-size: 13px; margin-top: 10px; }
+  #toast { position: fixed; left: 50%; top: 24%; transform: translate(-50%, 8px); padding: 10px 22px; border-radius: 999px; background: rgba(255,255,255,.92); box-shadow: 0 8px 24px rgba(51,53,63,.18); font: 800 clamp(15px, 2.6vmin, 22px) system-ui, sans-serif; color: #33353f; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; white-space: nowrap; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #hint { position: fixed; left: 0; right: 0; bottom: max(24px, env(safe-area-inset-bottom)); text-align: center; font: 500 clamp(14px, 2.4vmin, 18px) system-ui, sans-serif; color: #33353f; opacity: .75; pointer-events: none; transition: opacity .6s; }
   #err { position: fixed; inset: 0; display: none; background: #ede6d9; align-items: center; justify-content: center; padding: 24px; text-align: center; font: 18px system-ui, sans-serif; color: #33353f; }
   .stick { position: fixed; left: 0; top: 0; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .15s; }
@@ -43,9 +46,12 @@
 <div id="goal"><span id="goalText"></span><div id="goalBar"><div id="goalFill"></div></div></div>
 <div id="stickBase" class="stick"></div>
 <div id="stickKnob" class="stick"></div>
-<div id="hint">W A S D / ok tuşlarıyla sür &middot; parçaları topla, aynı renkteki kutuya götür</div>
-<div id="panel"><div id="card"><div id="cardBody"></div><button id="cardBtn">Başla</button><div class="key">veya Enter</div></div></div>
+<div id="hint">W A S D / ok tuşlarıyla sür &middot; sadece aktif rengi topla, kutusuna götür &middot; N: sonraki bölüm, R: yenile</div>
+<div id="panel"><div id="card"><div id="cardBody"><p>Yükleniyor…</p></div><button id="cardBtn" disabled>Başla</button><div class="key">veya Enter</div></div></div>
+<div id="toast"></div>
 <div id="err">Three.js yüklenemedi. İnternet bağlantınızı kontrol edip sayfayı yenileyin.</div>
+<script src="js/levelData.js"></script>
+<script src="js/poolPatterns.js"></script>
 <script type="module">
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -56,20 +62,41 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
+// Level data and pattern generators are classic scripts (see the tags before this module), so
+// the page still works when opened from disk.
+const { LEVELS } = window.MagnetLevelData;
+const { generatePattern, PILE } = window.MagnetPatterns;
 
 const CFG = {
-  arena: { hx: 17, hz: 26 },
   player: { color: 0, maxSpeed: 14, accel: 13, decel: 9, dragRatio: 0.14, deadZone: 0.05, exponent: 1.15, maxTilt: 0.45, tiltAccel: 0.018, tiltSpeed: 0.012 },
   magnet: { coreRadius: 0.55, shellGap: 0.36, flatten: 0.72, jitter: 0.05, baseAttract: 3.4, attractPerShell: 0.45, lag: 0.05, capacity: 20 },
   pull: { accel: 70, exponent: 1.7, gain: 2.4, base: 0.4, swirl: 0.4, anticipation: 0.06, hop: 3.2, maxSpeed: 22 },
   wrongPush: 6.5,
   pieceRadius: 0.3,
-  clusters: 22, clusterSpacing: 0.62, clusterSeparation: 4.6, playerColorWeight: 0.25, foreignInCluster: 0.12,
+  // The three knobs that balance a pool: pieceSpacing sets how densely patterns pack pieces;
+  // wrongContactScale is the share of the magnet's contact radius at which a wrong colour counts as
+  // a hit (lower = more forgiving grazes); wrongPenalty is the seconds lost per hit, at most once
+  // per wrongGrace seconds.
+  balance: { pieceSpacing: 0.62, wrongContactScale: 0.8, wrongPenalty: 2, wrongGrace: 0.6, crateBreakSpeed: 5 },
 };
 const IS_MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+// Integrated laptop GPUs (Intel UHD/Iris and similar) lost the WebGL context under the full
+// desktop settings, which leaves a black canvas; they get the lighter profile.
+const GPU_NAME = (() => {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+    const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '';
+    gl && gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return String(name);
+  } catch { return ''; }
+})();
+const WEAK_GPU = /Intel|UHD|Iris|HD Graphics|Mali|Adreno|PowerVR|SwiftShader|llvmpipe/i.test(GPU_NAME);
 const QUALITY = IS_MOBILE
   ? { targetFps: 30, pixelRatio: 1.25, minPixelRatio: 0.75, msaa: 2, shadowMap: 1024, physical: false }
-  : { targetFps: 60, pixelRatio: 1.5, minPixelRatio: 1.0, msaa: 4, shadowMap: 2048, physical: true };
+  : WEAK_GPU
+    ? { targetFps: 60, pixelRatio: 1.0, minPixelRatio: 0.85, msaa: 2, shadowMap: 1024, physical: false }
+    : { targetFps: 60, pixelRatio: 1.5, minPixelRatio: 1.0, msaa: 4, shadowMap: 2048, physical: true };
 const PALETTE = [0xFF2E4D, 0x1F6BFF, 0xFFC300, 0x00D98B];
 const NAMES = ['Mercan', 'Kobalt', 'Hardal', 'Zümrüt'];
 const GOLDEN = 2.399963229728653;
@@ -115,11 +142,25 @@ scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
 const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
 const msaaTarget = new THREE.WebGLRenderTarget(1, 1, { samples: QUALITY.msaa, type: THREE.HalfFloatType });
 const composer = new EffectComposer(renderer, msaaTarget);
-// Only the RenderPass target needs MSAA. With this pass list (grade + output both swap) the
-// RenderPass always draws into renderTarget1, so renderTarget2 can be a plain target.
+// Only the RenderPass target needs MSAA. With this pass list (sanitize, grade and output swap;
+// bloom works in place) the RenderPass always draws into renderTarget1, so renderTarget2 can be
+// a plain target.
 composer.renderTarget2.samples = 0;
 composer.setPixelRatio(pixelRatio);
 composer.addPass(new RenderPass(scene, camera));
+// Safety net in front of the bloom: a single NaN/Inf pixel (from a bad normal, an overflowing
+// highlight...) is spread by the bloom blur over the whole screen and turns it black. Replace
+// such pixels and cap extreme HDR values before the bloom sees them.
+const sanitize = new ShaderPass({
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
+      gl_FragColor = clamp(c, 0.0, 64.0); }`,
+});
+composer.addPass(sanitize);
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.35, 1.6);
 composer.addPass(bloom);
 const grade = new ShaderPass({
@@ -171,7 +212,7 @@ fill.position.set(-10, 8, -6);
 scene.add(fill);
 scene.add(new THREE.HemisphereLight(0xf2f5fb, 0xcfc2ab, 0.35));
 
-// ---------- arena ----------
+// ---------- floor ----------
 function floorTexture() {
   const S = 1024, c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d');
@@ -199,23 +240,42 @@ function floorTexture() {
   return tex;
 }
 {
-  const { hx, hz } = CFG.arena;
-  const W = (hx + 14) * 2, D = (hz + 14) * 2, tile = 2.4;
-  const tex = floorTexture(); tex.repeat.set(W / (tile * 2), D / (tile * 2));
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D),
+  const W = 100, tile = 2.4;
+  const tex = floorTexture(); tex.repeat.set(W / (tile * 2), W / (tile * 2));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, W),
     new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82, metalness: 0, envMapIntensity: 0.6 }));
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-
-  const wallMat = new (QUALITY.physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({ color: 0x2c2f38, metalness: 0.85, roughness: 0.28, clearcoat: 0.6, clearcoatRoughness: 0.2 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: PALETTE[CFG.player.color], emissive: PALETTE[CFG.player.color], emissiveIntensity: 0.9, roughness: 0.4 });
-  const t = 0.9, h = 0.6;
-  [[0, -hz, hx * 2 + t * 2, t], [0, hz, hx * 2 + t * 2, t], [-hx, 0, t, hz * 2], [hx, 0, t, hz * 2]].forEach(([x, z, w, d]) => {
-    const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 0.16), wallMat);
-    m.position.set(x, h / 2, z); m.castShadow = m.receiveShadow = true; scene.add(m);
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(w > d ? w - 0.6 : 0.06, 0.04, d > w ? d - 0.6 : 0.06), trimMat);
-    trim.position.set(x, h + 0.005, z); scene.add(trim);
-  });
 }
+
+// ---------- geometry normals ----------
+// Degenerate triangles (lathe poles, extrude caps and bevels) get zero-length vertex normals.
+// On ANGLE/Direct3D (Intel UHD and others) normalize(0) is NaN, the hemisphere light turns that
+// into NaN pixels and the bloom spreads them until the whole screen is black. Give every such
+// vertex a usable normal: its triangle's face normal, or straight up if the triangle has no area.
+const fixedGeometries = new WeakSet();
+function fixNormals(g) {
+  if (!g || fixedGeometries.has(g)) return g;
+  fixedGeometries.add(g);
+  const n = g.attributes.normal, p = g.attributes.position;
+  if (!n || !p) return g;
+  const idx = g.index, a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), f = new THREE.Vector3();
+  const triCount = (idx ? idx.count : p.count) / 3, vid = i => idx ? idx.getX(i) : i;
+  let changed = false;
+  for (let t = 0; t < triCount; t++) {
+    const i0 = vid(t * 3), i1 = vid(t * 3 + 1), i2 = vid(t * 3 + 2);
+    for (const i of [i0, i1, i2]) {
+      const l = Math.hypot(n.getX(i), n.getY(i), n.getZ(i));
+      if (l > 0.5 && Number.isFinite(l)) continue;
+      a.fromBufferAttribute(p, i0); b.fromBufferAttribute(p, i1); c.fromBufferAttribute(p, i2);
+      f.subVectors(c, b).cross(a.sub(b));
+      if (!(f.lengthSq() > 1e-20)) f.set(0, 1, 0);
+      f.normalize(); n.setXYZ(i, f.x, f.y, f.z); changed = true;
+    }
+  }
+  if (changed) n.needsUpdate = true;
+  return g;
+}
+function fixSceneNormals(root) { root.traverse(o => { if (o.isMesh) fixNormals(o.geometry); }); }
 
 // ---------- procedural piece geometry ----------
 function hexShape(r, hole) {
@@ -226,12 +286,12 @@ function hexShape(r, hole) {
   return s;
 }
 function extrude(shape, depth, bevel) {
-  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 32 });
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: 10 });
   g.deleteAttribute('uv'); g.clearGroups();
   g.translate(0, 0, -depth / 2); g.rotateX(-Math.PI / 2);
   return BufferGeometryUtils.toCreasedNormals(g, Math.PI / 5);
 }
-function lathe(profile, segments = 32) {
+function lathe(profile, segments = 14) {
   const g = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
   g.deleteAttribute('uv');
   return BufferGeometryUtils.toCreasedNormals(g.toNonIndexed(), Math.PI / 4);
@@ -251,45 +311,316 @@ const GEO = {
     return BufferGeometryUtils.mergeGeometries([head, lathe(profile.reverse())]);
   })(),
 };
+for (const g of Object.values(GEO)) fixNormals(g);
 const KINDS = ['nut', 'bolt', 'cube'];
 const MATS = PALETTE.map(c => new (QUALITY.physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
   // Low metalness: metals tint reflections grey, which washed the colours out.
   color: c, emissive: c, emissiveIntensity: 0.12, metalness: 0.15, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.1, envMapIntensity: 0.9,
 }));
 
-// ---------- bins ----------
-// One open-top box per colour, against the middle of each wall. Drive up to a box and the
-// pieces of its colour you are carrying fly into it.
-const BIN = { half: 1.5, h: 0.95, t: 0.16, cap: 40, reach: 0.6 };
-const bins = [];
+// ---------- object pools ----------
+// Meshes are recycled between levels: a level swap hands pieces and bricks back to their pool
+// and the next level takes them out again, so nothing is rebuilt or garbage-collected mid-game.
+class ObjectPool {
+  constructor(create) { this.create = create; this.free = []; this.created = 0; }
+  acquire() { if (this.free.length) return this.free.pop(); this.created++; return this.create(); }
+  release(obj) { if (obj.parent) obj.parent.remove(obj); this.free.push(obj); }
+}
+const piecePool = new ObjectPool(() => { const m = new THREE.Mesh(GEO.nut, MATS[0]); m.castShadow = m.receiveShadow = true; return m; });
+// Pieces lying in the pool are drawn as one InstancedMesh per shape x colour (12 draw calls for
+// up to hundreds of pieces); each loose piece only keeps an Object3D for its transform. Only
+// pieces on the magnet, in flight or in a bin are real meshes.
+const holderPool = new ObjectPool(() => new THREE.Object3D());
+const looseInstances = KINDS.map(kind => MATS.map(mat => {
+  const im = new THREE.InstancedMesh(GEO[kind], mat, 1);
+  im.castShadow = im.receiveShadow = true; im.frustumCulled = false; im.count = 0;
+  scene.add(im);
+  return im;
+}));
+function drawLooseInstances(list) {
+  const need = looseInstances.map(row => row.map(() => 0));
+  for (const p of list) need[p.kindIndex][p.color]++;
+  looseInstances.forEach((row, k) => row.forEach((im, c) => {
+    if (need[k][c] > im.instanceMatrix.count) { // grow: rebuild with room to spare
+      const bigger = new THREE.InstancedMesh(im.geometry, im.material, Math.ceil(need[k][c] * 1.5));
+      bigger.castShadow = bigger.receiveShadow = true; bigger.frustumCulled = false;
+      scene.remove(im); im.dispose(); scene.add(bigger); row[c] = bigger;
+    }
+    row[c].count = 0;
+  }));
+  for (const p of list) {
+    const im = looseInstances[p.kindIndex][p.color];
+    p.mesh.updateMatrix();
+    im.setMatrixAt(im.count++, p.mesh.matrix);
+  }
+  for (const row of looseInstances) for (const im of row) im.instanceMatrix.needsUpdate = true;
+}
+
+// ---------- central pool (arena) ----------
+// The play area is one pool whose outline is a signed-distance function: negative inside, 0 on
+// the wall. Containment, wall meshes and bin placement all read the same function.
+const SHAPES = {
+  circle: (x, z, r) => Math.hypot(x, z) - r,
+  hexagon: (x, z, r) => { // flat-sided hexagon, r = inradius
+    const kx = -0.866025404, kz = 0.5, kw = 0.577350269;
+    let px = Math.abs(x), pz = Math.abs(z);
+    const d = Math.min(kx * px + kz * pz, 0);
+    px -= 2 * d * kx; pz -= 2 * d * kz;
+    px -= Math.min(Math.max(px, -kw * r), kw * r); pz -= r;
+    return Math.hypot(px, pz) * Math.sign(pz);
+  },
+  roundedSquare: (x, z, r) => {
+    const c = r * 0.38, qx = Math.abs(x) - (r - c), qz = Math.abs(z) - (r - c);
+    return Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - c;
+  },
+};
+const pool = { shape: 'circle', r: 12, wall: null, rim: null, floor: null };
+pool.sdf = (x, z) => SHAPES[pool.shape](x, z, pool.r);
+const poolWallMat = new (QUALITY.physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({ color: 0x2c2f38, metalness: 0.85, roughness: 0.28, clearcoat: 0.6, clearcoatRoughness: 0.2 });
+const poolRimMat = new THREE.MeshStandardMaterial({ color: PALETTE[0], emissive: PALETTE[0], emissiveIntensity: 1.1, roughness: 0.4 });
+const poolFloorMat = new THREE.MeshStandardMaterial({ color: 0xd8cdb9, roughness: 0.9, metalness: 0, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
+
+// Points of the curve sdf == level, found by bisection along rays from the centre (the shapes are convex).
+function outline(level, n = 180) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
+    let lo = 0, hi = pool.r * 2 + 6;
+    for (let k = 0; k < 28; k++) { const m = (lo + hi) / 2; if (pool.sdf(dx * m, dz * m) < level) lo = m; else hi = m; }
+    pts.push(new THREE.Vector2(dx * lo, -dz * lo)); // shape-space y = -z, see rotateX below
+  }
+  return pts;
+}
+function bandGeometry(innerLevel, outerLevel, depth) {
+  const s = new THREE.Shape(outline(outerLevel));
+  s.holes.push(new THREE.Path(outline(innerLevel)));
+  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 1 });
+  g.rotateX(-Math.PI / 2);
+  return g;
+}
+function buildPool(shape, r) {
+  pool.shape = shape; pool.r = r;
+  for (const key of ['wall', 'rim', 'floor']) if (pool[key]) { scene.remove(pool[key]); pool[key].geometry.dispose(); }
+  pool.wall = new THREE.Mesh(bandGeometry(0, 0.9, 0.6), poolWallMat);
+  pool.wall.castShadow = pool.wall.receiveShadow = true;
+  pool.rim = new THREE.Mesh(bandGeometry(0.03, 0.17, 0.04), poolRimMat);
+  pool.rim.position.y = 0.6;
+  const fg = new THREE.ShapeGeometry(new THREE.Shape(outline(0)), 1); fg.rotateX(-Math.PI / 2);
+  pool.floor = new THREE.Mesh(fg, poolFloorMat);
+  pool.floor.position.y = 0.004; pool.floor.receiveShadow = true;
+  scene.add(pool.wall, pool.rim, pool.floor);
+}
+// Push a circle (o.x, o.z, radius margin) back inside the pool; returns the outward wall normal.
+function containInPool(o, margin) {
+  const d = pool.sdf(o.x, o.z) + margin;
+  if (d <= 0) return null;
+  const e = 0.01, gx = pool.sdf(o.x + e, o.z) - pool.sdf(o.x - e, o.z), gz = pool.sdf(o.x, o.z + e) - pool.sdf(o.x, o.z - e);
+  const gl = Math.hypot(gx, gz) || 1, nx = gx / gl, nz = gz / gl;
+  o.x -= nx * d; o.z -= nz * d;
+  return [nx, nz];
+}
+
+// ---------- turntable & agitator ----------
+const turntable = { speed: 0, angle: 0, radius: 0, propR: 0, disk: null };
+const diskMat = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.05, map: (() => {
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d'), h = S / 2, wedges = 24;
+  for (let i = 0; i < wedges; i++) {
+    g.fillStyle = i % 2 ? '#e9e0d1' : '#ddd2bf';
+    g.beginPath(); g.moveTo(h, h); g.arc(h, h, h, i / wedges * Math.PI * 2, (i + 1) / wedges * Math.PI * 2); g.closePath(); g.fill();
+  }
+  g.strokeStyle = 'rgba(110,95,75,0.22)'; g.lineWidth = 3;
+  for (let k = 1; k <= 5; k++) { g.beginPath(); g.arc(h, h, h * k / 5.3, 0, Math.PI * 2); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+})() });
+const propeller = new THREE.Group(); propeller.visible = false; scene.add(propeller);
 {
-  const { hx, hz } = CFG.arena, inset = 0.45 + BIN.half + 0.1;
-  const spots = [[0, -hz + inset], [hx - inset, 0], [-hx + inset, 0], [0, hz - inset]];
-  spots.forEach(([x, z], color) => {
-    const group = new THREE.Group(); group.position.set(x, 0, z); scene.add(group);
-    const mat = new (QUALITY.physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
-      color: PALETTE[color], emissive: PALETTE[color], emissiveIntensity: 0.12, metalness: 0.1, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.15,
-    });
-    const rimMat = new THREE.MeshStandardMaterial({ color: PALETTE[color], emissive: PALETTE[color], emissiveIntensity: 1.2, roughness: 0.4 });
-    const S = BIN.half * 2, t = BIN.t, h = BIN.h, e = BIN.half - t / 2;
-    const parts = [[0, 0.06, 0, S, 0.12, S], [0, h / 2, -e, S, h, t], [0, h / 2, e, S, h, t], [-e, h / 2, 0, t, h, S - 2 * t], [e, h / 2, 0, t, h, S - 2 * t]];
-    for (const [px, py, pz, w, hh, d] of parts) {
-      const m = new THREE.Mesh(new RoundedBoxGeometry(w, hh, d, 2, Math.min(w, hh, d) * 0.45), mat);
-      m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; group.add(m);
+  const bladeGeo = new RoundedBoxGeometry(1.0, 0.34, 0.26, 3, 0.1);
+  for (let i = 0; i < 3; i++) {
+    const pivot = new THREE.Group(); pivot.rotation.y = i * Math.PI * 2 / 3; propeller.add(pivot);
+    const blade = new THREE.Mesh(bladeGeo, poolWallMat); blade.position.set(0.62, 0.3, 0); blade.rotation.x = 0.35;
+    blade.castShadow = true; pivot.add(blade);
+  }
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.4, 0.62, 32), poolWallMat); hub.position.y = 0.31; hub.castShadow = true;
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 32), poolRimMat); cap.position.y = 0.64;
+  propeller.add(hub, cap);
+}
+function setTurntable(speed, radius, propR) {
+  if (turntable.disk) { scene.remove(turntable.disk); turntable.disk.geometry.dispose(); turntable.disk = null; }
+  turntable.speed = speed; turntable.angle = 0;
+  turntable.radius = speed > 0 ? radius : 0;
+  turntable.propR = speed > 0 ? propR : 0;
+  if (turntable.radius > 0) {
+    const g = new THREE.CircleGeometry(turntable.radius, 96); g.rotateX(-Math.PI / 2);
+    turntable.disk = new THREE.Mesh(g, diskMat); turntable.disk.position.y = 0.008; turntable.disk.receiveShadow = true;
+    scene.add(turntable.disk);
+  }
+  propeller.visible = turntable.propR > 0;
+  propeller.scale.setScalar(Math.max(0.01, turntable.propR / 1.15));
+}
+// Velocity the floor drags things along with at (x, z): rotation.y grows at `speed`, so a point
+// moves at (speed * z, -speed * x).
+const floorVel = [0, 0];
+function floorVelocity(x, z) {
+  if (turntable.radius > 0 && x * x + z * z < turntable.radius * turntable.radius) { floorVel[0] = turntable.speed * z; floorVel[1] = -turntable.speed * x; }
+  else floorVel[0] = floorVel[1] = 0;
+  return floorVel;
+}
+// Keep o out of the agitator hub; a spinning blade also kicks a piece sideways.
+function pushFromPropeller(o, r, piece) {
+  const d = Math.hypot(o.x, o.z), min = turntable.propR + r;
+  if (d >= min) return;
+  const nx = d > 1e-6 ? o.x / d : 1, nz = d > 1e-6 ? o.z / d : 0;
+  o.x = nx * min; o.z = nz * min;
+  if (piece) {
+    const w = turntable.speed * 1.6 * min;
+    piece.vx += nz * w * 0.6 + nx * 1.5; piece.vz += -nx * w * 0.6 + nz * 1.5;
+  }
+}
+
+// ---------- barriers ----------
+// Ring and straight walls built from small bricks. A gate (unlockColor set) is locked until that
+// colour's wave has been delivered, then shatters as soon as the magnet touches it. A stone wall
+// (unlockColor null) shatters whenever the magnet rams it fast enough.
+const BRICK = { len: 0.55, h: 0.55, t: 0.32 };
+const brickGeo = new RoundedBoxGeometry(BRICK.len, BRICK.h, BRICK.t, 2, 0.06);
+const brickPool = new ObjectPool(() => { const m = new THREE.Mesh(brickGeo, poolWallMat); m.castShadow = m.receiveShadow = true; return m; });
+const barriers = [], debris = [];
+function barrierMaterial(unlockColor) {
+  if (unlockColor == null) return new THREE.MeshStandardMaterial({ color: 0xcdbfa6, roughness: 0.85, metalness: 0.05 });
+  return new THREE.MeshStandardMaterial({ color: 0x3a3e49, emissive: PALETTE[unlockColor], emissiveIntensity: 0.09, roughness: 0.45, metalness: 0.4 });
+}
+// A standing barrier is a single InstancedMesh (one draw call however many bricks it has);
+// b.bricks keeps each brick's transform for collisions and for the debris when it shatters.
+function addBarrier(spec) {
+  const b = { ...spec, state: 'locked', bricks: [], mat: barrierMaterial(spec.unlockColor), mesh: null };
+  const place = (x, z, rotY) => {
+    const m = holderPool.acquire(), sy = rand(0.88, 1.1);
+    m.scale.set(1, sy, 1);
+    m.position.set(x, BRICK.h / 2 * sy, z);
+    m.rotation.set(rand(-0.03, 0.03), rotY + rand(-0.05, 0.05), rand(-0.03, 0.03));
+    m.updateMatrix();
+    b.bricks.push(m);
+  };
+  if (b.kind === 'ring') {
+    const n = Math.max(8, Math.ceil(Math.PI * 2 * b.r / (BRICK.len * 0.97))), off = rand(0, 1);
+    for (let i = 0; i < n; i++) {
+      const a = (i + off) / n * Math.PI * 2;
+      place(b.cx + Math.cos(a) * b.r, b.cz + Math.sin(a) * b.r, -(a + Math.PI / 2));
     }
-    for (const [px, pz, w, d] of [[0, -e, S, t * 0.5], [0, e, S, t * 0.5], [-e, 0, t * 0.5, S], [e, 0, t * 0.5, S]]) {
-      const rim = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), rimMat);
-      rim.position.set(px, h + 0.01, pz); group.add(rim);
+  } else {
+    const sx = b.x2 - b.x1, sz = b.z2 - b.z1, len = Math.hypot(sx, sz), n = Math.max(1, Math.ceil(len / (BRICK.len * 0.97)));
+    for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; place(b.x1 + sx * t, b.z1 + sz * t, Math.atan2(-sz, sx)); }
+  }
+  b.mesh = new THREE.InstancedMesh(brickGeo, b.mat, b.bricks.length);
+  b.bricks.forEach((m, i) => b.mesh.setMatrixAt(i, m.matrix));
+  b.mesh.castShadow = b.mesh.receiveShadow = true;
+  scene.add(b.mesh);
+  barriers.push(b);
+  return b;
+}
+// Keep a circle of radius r out of every standing barrier, on the side it was on before this step
+// (px, pz), so nothing tunnels through. Returns { b, nx, nz } with the normal pointing away from the wall.
+const barrierHit = { b: null, nx: 0, nz: 0 };
+function collideBarriers(o, px, pz, r) {
+  const half = BRICK.t / 2 + r;
+  for (const b of barriers) {
+    if (b.state === 'broken') continue;
+    if (b.kind === 'ring') {
+      const dx = o.x - b.cx, dz = o.z - b.cz, d = Math.hypot(dx, dz);
+      if (Math.abs(d - b.r) >= half) continue;
+      const side = Math.hypot(px - b.cx, pz - b.cz) < b.r ? -1 : 1, target = b.r + side * half;
+      const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0;
+      o.x = b.cx + ux * target; o.z = b.cz + uz * target;
+      barrierHit.b = b; barrierHit.nx = ux * side; barrierHit.nz = uz * side;
+      return barrierHit;
     }
-    const pad = new THREE.Mesh(new THREE.PlaneGeometry(S + 1.6, S + 1.6),
-      new THREE.MeshBasicMaterial({ color: PALETTE[color], transparent: true, opacity: 0.16, depthWrite: false }));
-    pad.rotation.x = -Math.PI / 2; pad.position.set(x, 0.015, z); scene.add(pad);
-    bins.push({ color, x, z, group, rimMat, pad, count: 0, stored: [], glow: 0, bounce: new Spring(260, 0.3, new THREE.Vector3(1, 1, 1)) });
+    const sx = b.x2 - b.x1, sz = b.z2 - b.z1, l2 = sx * sx + sz * sz, len = Math.sqrt(l2);
+    const t = Math.max(0, Math.min(1, ((o.x - b.x1) * sx + (o.z - b.z1) * sz) / l2));
+    const cx = b.x1 + sx * t, cz = b.z1 + sz * t, dx = o.x - cx, dz = o.z - cz, d = Math.hypot(dx, dz);
+    if (d >= half) continue;
+    let nx, nz;
+    if (t > 0 && t < 1) { // flank: push back to the side of the line it came from
+      const side = Math.sign((px - b.x1) * sz - (pz - b.z1) * sx) || 1;
+      nx = sz / len * side; nz = -sx / len * side;
+    } else { nx = d > 1e-6 ? dx / d : sz / len; nz = d > 1e-6 ? dz / d : -sx / len; }
+    o.x = cx + nx * half; o.z = cz + nz * half;
+    barrierHit.b = b; barrierHit.nx = nx; barrierHit.nz = nz;
+    return barrierHit;
+  }
+  return null;
+}
+function shatter(b, fx, fz) {
+  b.state = 'broken';
+  scene.remove(b.mesh); b.mesh.dispose(); b.mesh = null;
+  for (const h of b.bricks) {
+    const m = brickPool.acquire();
+    m.material = b.mat; m.position.copy(h.position); m.rotation.copy(h.rotation); m.scale.copy(h.scale);
+    scene.add(m); holderPool.release(h);
+    const dx = m.position.x - fx, dz = m.position.z - fz, d = Math.hypot(dx, dz) || 1, k = 1 + 5 * Math.exp(-d / 3);
+    debris.push({ mesh: m, vx: dx / d * k + rand(-1, 1), vy: rand(2.5, 5.5) * (0.4 + k / 6), vz: dz / d * k + rand(-1, 1),
+      sx: rand(-8, 8), sy: rand(-8, 8), sz: rand(-8, 8), t: -Math.min(0.25, d * 0.03) });
+  }
+  b.bricks = [];
+  squash.velocity.add(new THREE.Vector3(1.2, -2.2, 1.2));
+  flash = Math.max(flash, 0.6);
+}
+function updateDebris(dt) {
+  for (let i = debris.length - 1; i >= 0; i--) {
+    const d = debris[i], m = d.mesh;
+    d.t += dt; if (d.t < 0) continue;
+    d.vy -= 16 * dt;
+    m.position.x += d.vx * dt; m.position.y += d.vy * dt; m.position.z += d.vz * dt;
+    if (m.position.y < BRICK.h * 0.3) { m.position.y = BRICK.h * 0.3; d.vy *= -0.3; d.vx *= 0.7; d.vz *= 0.7; }
+    m.rotation.x += d.sx * dt; m.rotation.y += d.sy * dt; m.rotation.z += d.sz * dt;
+    m.scale.setScalar(Math.max(0.001, 1 - Math.max(0, d.t - 0.6) / 0.5));
+    if (d.t > 1.1) { brickPool.release(m); debris.splice(i, 1); }
+  }
+  for (const b of barriers) if (b.state === 'open') b.mat.emissiveIntensity = 0.9 + 0.7 * Math.sin(time * 7);
+}
+
+// ---------- bins ----------
+// One open-top box per colour of the level, set into the pool rim. Drive up to a box and the
+// pieces of its colour you are carrying fly into it.
+const BIN = { half: 1.5, h: 0.95, t: 0.16, cap: 16, reach: 0.6 };
+const bins = PALETTE.map((hex, color) => {
+  const group = new THREE.Group(); group.visible = false; scene.add(group);
+  const mat = new (QUALITY.physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
+    color: hex, emissive: hex, emissiveIntensity: 0.12, metalness: 0.1, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.15,
+  });
+  const rimMat = new THREE.MeshStandardMaterial({ color: hex, emissive: hex, emissiveIntensity: 1.2, roughness: 0.4 });
+  const S = BIN.half * 2, t = BIN.t, h = BIN.h, e = BIN.half - t / 2;
+  for (const [px, py, pz, w, hh, d] of [[0, 0.06, 0, S, 0.12, S], [0, h / 2, -e, S, h, t], [0, h / 2, e, S, h, t], [-e, h / 2, 0, t, h, S - 2 * t], [e, h / 2, 0, t, h, S - 2 * t]]) {
+    const m = new THREE.Mesh(new RoundedBoxGeometry(w, hh, d, 2, Math.min(w, hh, d) * 0.45), mat);
+    m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; group.add(m);
+  }
+  for (const [px, pz, w, d] of [[0, -e, S, t * 0.5], [0, e, S, t * 0.5], [-e, 0, t * 0.5, S], [e, 0, t * 0.5, S]]) {
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), rimMat);
+    rim.position.set(px, h + 0.01, pz); group.add(rim);
+  }
+  const pad = new THREE.Mesh(new THREE.PlaneGeometry(S + 1.6, S + 1.6),
+    new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.16, depthWrite: false }));
+  pad.rotation.x = -Math.PI / 2; pad.visible = false; scene.add(pad);
+  return { color, x: 0, z: 0, group, rimMat, pad, active: false, count: 0, stored: [], glow: 0, bounce: new Spring(260, 0.3, new THREE.Vector3(1, 1, 1)) };
+});
+// Spread the level's bins around the rim, leaving the bottom (where the magnet starts) free.
+function placeBins(colors) {
+  for (const b of bins) { b.active = false; b.group.visible = b.pad.visible = false; }
+  const n = colors.length, corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+  colors.forEach((c, i) => {
+    const b = bins[c], a = Math.PI / 2 + (i + 1) * Math.PI * 2 / (n + 1), dx = Math.cos(a), dz = Math.sin(a);
+    const fits = d => corners.every(([sx, sz]) => pool.sdf(dx * d + sx * BIN.half, dz * d + sz * BIN.half) < -0.35);
+    let d = pool.r; while (d > 0 && !fits(d)) d -= 0.1;
+    b.x = dx * d; b.z = dz * d; b.active = true;
+    b.group.position.set(b.x, 0, b.z); b.pad.position.set(b.x, 0.015, b.z);
+    b.group.visible = b.pad.visible = true;
   });
 }
 // Keep a circle of radius r (centre o.x, o.z) out of every box; returns the axis it was pushed on.
 function pushOutOfBins(o, r) {
   for (const b of bins) {
+    if (!b.active) continue;
     const e = BIN.half + r, dx = o.x - b.x, dz = o.z - b.z;
     if (Math.abs(dx) >= e || Math.abs(dz) >= e) continue;
     if (e - Math.abs(dx) < e - Math.abs(dz)) { o.x = b.x + Math.sign(dx || 1) * e; return 'x'; }
@@ -322,7 +653,7 @@ const glowMat = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide,
   uniforms: { tint: { value: new THREE.Color(PALETTE[player.color]) }, power: { value: 1.0 } },
   vertexShader: 'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
-  fragmentShader: 'uniform vec3 tint; uniform float power; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(vN, vV)), 2.5); gl_FragColor = vec4(tint * f * 0.9 * power, f); }',
+  fragmentShader: 'uniform vec3 tint; uniform float power; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(clamp(1.0 - abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0), 2.5); gl_FragColor = vec4(tint * f * 0.9 * power, f); }',
 });
 visual.add(new THREE.Mesh(new THREE.SphereGeometry(0.62, 48, 32), glowMat));
 const ringGeo = new THREE.TorusGeometry(0.6, 0.018, 8, 80);
@@ -337,7 +668,7 @@ const fieldMat = new THREE.ShaderMaterial({
   fragmentShader: `varying vec2 vUv; uniform vec3 tint; uniform float time; uniform float power;
     void main(){ vec2 p = vUv*2.0-1.0; float d = length(p);
       float ring = (1.0 - smoothstep(0.965, 1.0, d)) * smoothstep(0.91, 0.965, d);
-      float flow = 0.65 + 0.35*sin(atan(p.y,p.x)*5.0 + time*3.6);
+      float flow = 0.65 + 0.35*sin(atan(p.y, p.x + 1e-5)*5.0 + time*3.6);
       float fill = (1.0 - smoothstep(0.0, 1.0, d)) * 0.07;
       gl_FragColor = vec4(tint, (ring*0.75*flow + fill) * mix(0.18, 1.0, power)); }`,
 });
@@ -367,7 +698,7 @@ function refreshSize() {
   shell.outer = M.coreRadius + M.shellGap * shells;
   shell.attract = M.baseAttract + M.attractPerShell * shells;
   shell.contact = M.coreRadius + M.shellGap * (shells + 1) + 0.05;
-  camState.distTarget = CAM_BASE + Math.max(0, shell.outer - 0.55) * 3.2;
+  camState.distTarget = camState.base + Math.max(0, shell.outer - 0.55) * 3.2;
 }
 
 const tilt = new Spring(220, 0.42), squash = new Spring(260, 0.35, new THREE.Vector3(1, 1, 1));
@@ -376,44 +707,27 @@ let flash = 0, time = 0;
 
 // ---------- collectibles ----------
 const loose = [];
-function makePiece(kind, color, x, z) {
-  const mesh = new THREE.Mesh(GEO[kind], MATS[color]);
-  mesh.castShadow = mesh.receiveShadow = true;
+const POP = { spread: 0.18, dur: 0.12 }; // pop-in wave: last piece starts at 0.18 s, each takes 0.12 s
+const easeOutBack = u => 1 + 2.70158 * Math.pow(u - 1, 3) + 1.70158 * Math.pow(u - 1, 2);
+function spawnPiece(spec, delay) {
+  const kind = KINDS[spec.kind], mesh = holderPool.acquire();
   const rest = kind === 'bolt' ? 0.2 : kind === 'nut' ? 0.11 : 0.2;
   const lie = kind === 'bolt' ? Math.PI / 2 - 0.12 : 0;
-  const yaw = rand(0, Math.PI * 2);
-  mesh.rotation.set(0, yaw, lie, 'YXZ');
-  mesh.position.set(x, rest, z);
-  scene.add(mesh);
-  loose.push({ mesh, kind, color, rest, lie, yaw, x, z, vx: 0, vz: 0, y: rest, vy: 0, spin: 0, attract: false, t: 0, swirl: Math.random() < 0.5 ? 1 : -1 });
-}
-function populate() {
-  const { hx, hz } = CFG.arena, centers = [];
-  let tries = 0;
-  while (centers.length < game.clusters && tries++ < game.clusters * 60) {
-    const c = { x: rand(-hx + 3, hx - 3), z: rand(-hz + 3, hz - 3) };
-    if (Math.hypot(c.x - player.pos.x, c.z - player.pos.z) < 4.5) continue;
-    if (centers.some(o => Math.hypot(o.x - c.x, o.z - c.z) < CFG.clusterSeparation)) continue;
-    if (bins.some(b => binGap(b, c.x, c.z) < 3)) continue;
-    centers.push(c);
-  }
-  for (const c of centers) {
-    let col = player.color;
-    if (Math.random() >= CFG.playerColorWeight) { const o = [0, 1, 2, 3].filter(i => i !== player.color); col = o[Math.floor(Math.random() * o.length)]; }
-    const n = 5 + Math.floor(Math.random() * 5), a0 = Math.random() * Math.PI * 2;
-    for (let i = 0; i < n; i++) {
-      const r = Math.sqrt(i) * CFG.clusterSpacing, a = a0 + GOLDEN * i;
-      let id = col;
-      if (i > 0 && Math.random() < CFG.foreignInCluster) id = (col + 1 + Math.floor(Math.random() * 3)) % 4;
-      makePiece(KINDS[Math.floor(Math.random() * 3)], id, c.x + Math.cos(a) * r, c.z + Math.sin(a) * r);
-    }
-  }
+  const y = rest + spec.y;
+  mesh.rotation.set(0, spec.yaw, lie, 'YXZ');
+  mesh.position.set(spec.x, y, spec.z);
+  mesh.scale.setScalar(0.001);
+  loose.push({ mesh, kind, kindIndex: spec.kind, color: spec.color, rest, lie, yaw: spec.yaw, x: spec.x, z: spec.z, y, vx: 0, vz: 0, vy: 0, spin: 0,
+    attract: false, t: 0, swirl: Math.random() < 0.5 ? 1 : -1, pop: -delay, support: false });
 }
 
 function absorb(p) {
   loose.splice(loose.indexOf(p), 1);
-  scene.remove(p.mesh);
-  const m = p.mesh, idx = shell.pieces.length, s = slot(idx);
+  const m = piecePool.acquire();
+  m.geometry = GEO[p.kind]; m.material = MATS[p.color];
+  m.rotation.copy(p.mesh.rotation);
+  holderPool.release(p.mesh);
+  const idx = shell.pieces.length, s = slot(idx);
   m.position.set(p.x - player.pos.x, p.y - visual.position.y, p.z - player.pos.z);
   m.scale.setScalar(1.3);
   shellRoot.add(m);
@@ -431,6 +745,20 @@ function absorb(p) {
   squash.velocity.add(new THREE.Vector3(0.6, -1.4, 0.6).multiplyScalar(1.4));
   refreshSize();
   combo.add();
+}
+// Touching a piece that is not the active colour: it is knocked away and, outside the grace
+// window, the clock loses balance.wrongPenalty seconds.
+function hitWrong(p) {
+  let dx = p.x - player.pos.x, dz = p.z - player.pos.z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
+  const k = CFG.wrongPush;
+  p.vx = dx * k + player.vel.x * 0.3; p.vz = dz * k + player.vel.z * 0.3; p.vy = 0.5 * k; p.spin = rand(-8, 8); p.attract = false;
+  player.vel.x -= dx * 2.5; player.vel.z -= dz * 2.5;
+  squash.velocity.add(new THREE.Vector3(-dx * 0.5, 1, -dz * 0.5).multiplyScalar(3.6));
+  if (time - game.lastWrong < CFG.balance.wrongGrace) return;
+  game.lastWrong = time; flash = 1; combo.reset();
+  if (game.state !== 'playing') return;
+  game.timeLeft = Math.max(0, game.timeLeft - CFG.balance.wrongPenalty);
+  toast(`Yanlış renk! −${CFG.balance.wrongPenalty} sn`, 0xFF2E4D, 900);
 }
 const combo = {
   n: 0, last: 0,
@@ -465,15 +793,16 @@ function updateFlying(dt) {
     flying.splice(i, 1);
     const b = f.bin;
     b.group.attach(f.mesh); b.stored.push(f.mesh);
-    if (b.stored.length > BIN.cap) b.group.remove(b.stored.shift());
+    if (b.stored.length > BIN.cap) piecePool.release(b.stored.shift());
     b.count++; b.glow = 1;
     b.bounce.velocity.add(new THREE.Vector3(0.8, -1.6, 0.8));
   }
   for (const b of bins) {
+    if (!b.active) continue;
     b.group.scale.copy(b.bounce.step(tmpOne, dt));
     b.glow = Math.max(0, b.glow - dt * 2.5);
     b.rimMat.emissiveIntensity = 1.2 + b.glow * 4 + 0.25 * Math.sin(time * 3 + b.color);
-    b.pad.material.opacity = 0.16 + b.glow * 0.25;
+    b.pad.material.opacity = 0.16 + b.glow * 0.25 + (b.color === activeColor() ? 0.12 + 0.08 * Math.sin(time * 4) : 0);
   }
 }
 const tmpOne = new THREE.Vector3(1, 1, 1);
@@ -481,7 +810,7 @@ const tmpOne = new THREE.Vector3(1, 1, 1);
 // ---------- input ----------
 const input = { id: null, ox: 0, oy: 0, cx: 0, cy: 0 };
 const hint = document.getElementById('hint');
-if (IS_MOBILE) hint.textContent = 'Ekrana basıp sürükle · parçaları topla, aynı renkteki kutuya götür';
+if (IS_MOBILE) hint.textContent = 'Ekrana basıp sürükle · sadece aktif rengi topla, kutusuna götür';
 
 // Magnetism: always on while a level is being played.
 const magnet = { level: 0 };
@@ -542,7 +871,7 @@ function stick() {
 }
 
 // ---------- camera ----------
-const camState = { distTarget: CAM_BASE };
+const camState = { distTarget: CAM_BASE, base: CAM_BASE };
 const camFollow = new Spring(38, 1, new THREE.Vector3(player.pos.x, 0, player.pos.z));
 const camZoom = new Spring(14, 1, new THREE.Vector3(CAM_BASE * viewScale, 0, 0));
 const PITCH = 70 * Math.PI / 180;
@@ -554,90 +883,164 @@ function updateCamera(dt) {
   sun.position.set(player.pos.x + 12, 22, player.pos.z + 8); sun.target.position.set(player.pos.x, 0, player.pos.z);
 }
 
-// ---------- levels & timer ----------
-// Each level: fill the bins with `target` pieces before the clock runs out.
-function levelConfig(n) {
-  return {
-    time: Math.max(40, 75 - (n - 1) * 5),
-    target: 15 + (n - 1) * 10,
-    clusters: Math.min(30, 12 + (n - 1) * 3),
-  };
-}
-const game = { state: 'menu', level: 1, timeLeft: 0, target: 0, clusters: 12, best: +localStorage.getItem('magnetBest') || 1 };
-const delivered = () => bins.reduce((a, b) => a + b.count, 0);
+// ---------- level manager ----------
+// Loads a level from LEVELS: builds the pool, gates and bins, spawns the pattern with a pop-in
+// wave, then walks through the colour waves. Pieces and bricks go back to their pools between
+// levels; nothing reloads the page.
+const PATTERN_INFO = {
+  colorClusters: ['Renk adaları', 'Önce aktif rengin adasını topla, diğer renklere çarpma.'],
+  concentricRings: ['Katmanlı halkalar', 'Dıştan içe soy. Bir renk bitince kapısı açılır, çarparak kır.'],
+  pyramidPile: ['Vida tepesi', 'Aktif rengi yığının kenarlarından çek, üsttekiler aşağı dökülür.'],
+  turntableVortex: ['Dönen girdap', 'Havuz dönüyor: akıntıyla birlikte hareket edip aktif rengi ayıkla.'],
+};
+const SAVE_KEY = 'magnetCrowd.level';
+const game = { state: 'menu', index: 0, level: null, waves: [], wave: 0, timeLeft: 0, lastWrong: -99,
+  unlocked: Math.min(LEVELS.length - 1, Math.max(0, parseInt(localStorage.getItem(SAVE_KEY), 10) || 0)) };
+const activeColor = () => game.waves[Math.min(game.wave, game.waves.length - 1)]?.color ?? 0;
+const totalPieces = () => game.waves.reduce((a, w) => a + w.total, 0);
+const totalDelivered = () => game.waves.reduce((a, w) => a + Math.min(w.total, bins[w.color].count), 0);
+const hexOf = c => '#' + PALETTE[c].toString(16).padStart(6, '0');
+const chip = c => `<span style="color:${hexOf(c)}">&#9632;</span>`;
+
 const panel = document.getElementById('panel'), cardBody = document.getElementById('cardBody'), cardBtn = document.getElementById('cardBtn');
 const timerEl = document.getElementById('timer'), goalText = document.getElementById('goalText'), goalFill = document.getElementById('goalFill');
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, color, ms = 1600) {
+  toastEl.textContent = text; toastEl.style.color = color == null ? '' : '#' + color.toString(16).padStart(6, '0');
+  toastEl.classList.add('show'); clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
+}
+function setMagnetColor(c) {
+  const col = PALETTE[c];
+  ringMat.color.setHex(col); ringMat.emissive.setHex(col);
+  glowMat.uniforms.tint.value.setHex(col); fieldMat.uniforms.tint.value.setHex(col);
+  poolRimMat.color.setHex(col); poolRimMat.emissive.setHex(col);
+  player.color = c;
+}
 
-function clearArena() {
-  for (const p of loose) scene.remove(p.mesh);
+function clearLevel() {
+  for (const p of loose) holderPool.release(p.mesh);
   loose.length = 0;
-  for (const sp of shell.pieces) shellRoot.remove(sp.mesh);
+  for (const sp of shell.pieces) piecePool.release(sp.mesh);
   shell.pieces.length = 0;
-  for (const f of flying) f.mesh.parent && f.mesh.parent.remove(f.mesh);
+  for (const f of flying) piecePool.release(f.mesh);
   flying.length = 0;
-  for (const b of bins) { for (const m of b.stored) b.group.remove(m); b.stored.length = 0; b.count = 0; b.glow = 0; }
-  player.pos.set(0, 0, 0); player.vel.set(0, 0, 0); player.accel.set(0, 0, 0);
+  for (const b of bins) { for (const m of b.stored) piecePool.release(m); b.stored.length = 0; b.count = 0; b.glow = 0; }
+  for (const d of debris) brickPool.release(d.mesh);
+  debris.length = 0;
+  for (const b of barriers) { for (const h of b.bricks) holderPool.release(h); if (b.mesh) { scene.remove(b.mesh); b.mesh.dispose(); } b.mat.dispose(); }
+  barriers.length = 0;
   combo.reset(); refreshSize();
 }
-function setupLevel(n) {
-  const c = levelConfig(n);
-  game.level = n; game.timeLeft = c.time; game.target = c.target; game.clusters = c.clusters;
-  clearArena(); populate();
+function loadLevel(index) {
+  clearLevel();
+  const L = LEVELS[index];
+  const pat = generatePattern(L, { spacing: CFG.balance.pieceSpacing });
+  game.index = index; game.level = L; game.wave = 0; game.timeLeft = L.timeLimit; game.lastWrong = -99;
+  // Targets come from what the generator actually placed (the vortex slices round per colour).
+  game.waves = L.colorWaves.map(w => ({ color: w.color, total: pat.pieces.filter(p => p.color === w.color).length }));
+
+  buildPool(L.arenaShape, Math.max(L.minArenaRadius ?? 0, pat.contentRadius + 5.2));
+  setTurntable(L.agitatorSpeed, pat.turntableRadius || pat.contentRadius + 0.8, pat.propellerRadius);
+  placeBins(game.waves.map(w => w.color));
+  camState.base = Math.max(CAM_BASE, pool.r * 1.6); refreshSize(); // bigger pools pull the camera back a little
+  for (const spec of pat.barriers) addBarrier(spec);
+
+  player.pos.set(0, 0, Math.min(pat.contentRadius + 2.2, pool.r - 1.4));
+  player.vel.set(0, 0, 0); player.accel.set(0, 0, 0);
+  camFollow.value.set(player.pos.x, 0, player.pos.z);
+
+  const far = Math.max(1, ...pat.pieces.map(p => Math.hypot(p.x, p.z)));
+  for (const spec of pat.pieces) spawnPiece(spec, POP.spread * Math.hypot(spec.x, spec.z) / far);
+  setMagnetColor(activeColor());
+  fixSceneNormals(scene);
 }
-function showPanel(html, btn) { cardBody.innerHTML = html; cardBtn.textContent = btn; panel.classList.remove('hide'); }
-function showLevelIntro() {
+
+function showPanel(html, btn) { cardBody.innerHTML = html; cardBtn.textContent = btn; cardBtn.disabled = false; panel.classList.remove('hide'); }
+function showIntro() {
   game.state = 'menu';
-  const c = levelConfig(game.level);
-  showPanel(`<h1>Seviye ${game.level}</h1><p class="big">${c.target} parça · ${c.time} saniye</p>
-    <p>Parçaları mıknatısla topla, aynı renkteki kutuya götür.</p>
-    <p style="opacity:.7">W A S D / ok tuşları ile sür · En fazla ${M.capacity} parça taşıyabilirsin</p>`, 'Başla');
+  const L = game.level, [patternName, tip] = PATTERN_INFO[L.patternType];
+  const order = game.waves.map(w => `${chip(w.color)} ${NAMES[w.color]} <span style="opacity:.6">${w.total}</span>`).join(' &nbsp;→&nbsp; ');
+  const extras = [];
+  if (L.agitatorSpeed > 0) extras.push('Zemin dönüyor');
+  if (L.pattern?.spokes) extras.push('Taş duvarlara hızla çarparak kır');
+  showPanel(`<p style="opacity:.6;margin:0">Bölüm ${index1()} / ${LEVELS.length} · ${patternName}</p><h1>${L.levelName}</h1>
+    <p class="big">${totalPieces()} vida · ${L.timeLimit} saniye</p>
+    <p>${order}</p>
+    <p>${tip}${extras.length ? '<br>' + extras.join(' · ') : ''}</p>
+    <p style="opacity:.65">Mıknatıs sadece aktif rengi çeker · yanlış renge çarpmak −${CFG.balance.wrongPenalty} sn · en fazla ${M.capacity} vida taşırsın</p>`, 'Başla');
 }
-function startLevel() {
-  panel.classList.add('hide'); hint.style.opacity = 0;
-  game.state = 'playing';
-}
-function endLevel(won) {
-  game.state = won ? 'won' : 'lost';
-  keysDown.clear(); input.id = null;
-  if (won) {
-    const secs = Math.ceil(game.timeLeft);
-    if (game.level + 1 > game.best) { game.best = game.level + 1; localStorage.setItem('magnetBest', game.best); }
-    showPanel(`<h1>Seviye ${game.level} tamam!</h1><p class="big">${delivered()} parça · ${secs} sn kaldı</p><p>Sıradaki: Seviye ${game.level + 1}</p>`, 'Devam');
-  } else {
-    showPanel(`<h1>Süre doldu</h1><p class="big">${delivered()} / ${game.target} parça</p><p>Seviye ${game.level} tekrar denenecek.</p>`, 'Tekrar dene');
+const index1 = () => game.index + 1;
+function startLevel() { panel.classList.add('hide'); hint.style.opacity = 0; game.state = 'playing'; }
+
+function completeWave() {
+  const w = game.waves[game.wave];
+  let opened = 0;
+  for (const b of barriers) {
+    if (b.state !== 'locked' || b.unlockColor !== w.color) continue;
+    b.state = 'open'; b.mat.color.setHex(PALETTE[w.color]); b.mat.emissive.setHex(PALETTE[w.color]); opened++;
   }
+  game.wave++;
+  if (game.wave >= game.waves.length) {
+    game.state = 'won'; keysDown.clear(); input.id = null;
+    window.dispatchEvent(new CustomEvent('LevelCompleted', { detail: { levelIndex: game.level.levelIndex, timeLeft: game.timeLeft } }));
+    return;
+  }
+  const c = activeColor();
+  setMagnetColor(c);
+  toast(opened ? `Kapı açıldı! Çarparak kır · Sıradaki: ${NAMES[c]}` : `Sıradaki renk: ${NAMES[c]}`, PALETTE[c], 2200);
+}
+addEventListener('LevelCompleted', () => {
+  const next = game.index + 1, last = next >= LEVELS.length;
+  if (!last && next > game.unlocked) { game.unlocked = next; localStorage.setItem(SAVE_KEY, String(next)); }
+  const secs = Math.ceil(game.timeLeft);
+  showPanel(last
+    ? `<h1>Tüm bölümler bitti!</h1><p class="big">${game.level.levelName} · ${secs} sn kaldı</p><p>10 havuzun hepsini temizledin.</p>`
+    : `<h1>Bölüm ${index1()} tamam!</h1><p class="big">${totalDelivered()} vida · ${secs} sn kaldı</p><p>Sıradaki: ${LEVELS[next].levelName}</p>`,
+    last ? 'Baştan başla' : 'Sonraki bölüm');
+});
+function failLevel() {
+  game.state = 'lost'; keysDown.clear(); input.id = null;
+  showPanel(`<h1>Süre doldu</h1><p class="big">${totalDelivered()} / ${totalPieces()} vida</p><p>${game.level.levelName} yeniden kurulacak.</p>`, 'Tekrar dene');
 }
 function onCardButton() {
   if (game.state === 'menu') startLevel();
-  else if (game.state === 'won') { setupLevel(game.level + 1); showLevelIntro(); }
-  else if (game.state === 'lost') { setupLevel(game.level); showLevelIntro(); }
+  else if (game.state === 'won') { loadLevel((game.index + 1) % LEVELS.length); showIntro(); }
+  else if (game.state === 'lost') { loadLevel(game.index); showIntro(); }
 }
 cardBtn.addEventListener('pointerdown', e => e.stopPropagation());
 cardBtn.addEventListener('click', onCardButton);
 addEventListener('keydown', e => {
-  if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') && game.state !== 'playing') { e.preventDefault(); onCardButton(); }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') && game.state !== 'playing') { e.preventDefault(); onCardButton(); return; }
+  if (e.repeat) return;
+  // Test shortcuts: N = next level, R = rebuild this level.
+  if (e.code === 'KeyN') { keysDown.clear(); loadLevel((game.index + 1) % LEVELS.length); showIntro(); }
+  else if (e.code === 'KeyR') { keysDown.clear(); loadLevel(game.index); showIntro(); }
 });
 function updateGame(dt) {
   if (game.state !== 'playing') return;
   game.timeLeft = Math.max(0, game.timeLeft - dt);
-  if (delivered() >= game.target) endLevel(true);
-  else if (game.timeLeft <= 0 && flying.length === 0) endLevel(false);
+  const w = game.waves[game.wave];
+  if (w && bins[w.color].count >= w.total) completeWave();
+  if (game.state === 'playing' && game.timeLeft <= 0) failLevel();
 }
 function drawGameHud() {
   const t = Math.ceil(game.timeLeft), mm = Math.floor(t / 60), ss = String(t % 60).padStart(2, '0');
-  timerEl.innerHTML = `${mm}:${ss}<small>Seviye ${game.level}</small>`;
+  timerEl.innerHTML = `${mm}:${ss}<small>Level ${index1()} / ${LEVELS.length}</small>`;
   timerEl.classList.toggle('low', game.state === 'playing' && game.timeLeft <= 10);
-  const d = delivered();
-  goalText.textContent = `Hedef: ${Math.min(d, game.target)} / ${game.target}`;
-  goalFill.style.width = `${Math.min(100, d / game.target * 100)}%`;
+  const d = totalDelivered(), tot = totalPieces();
+  goalText.textContent = `Vida: ${d} / ${tot}`;
+  goalFill.style.width = `${tot ? Math.min(100, d / tot * 100) : 0}%`;
 }
-game.level = Math.max(1, game.best);
-setupLevel(game.level);
-showLevelIntro();
+loadLevel(game.unlocked);
+showIntro();
 
 // ---------- simulation ----------
-const R = CFG.pieceRadius, P = CFG.pull, G = 16;
+const R = CFG.pieceRadius, P = CFG.pull, G = 16, STACK = PILE.stack;
 const tmp = new THREE.Vector3();
+const settled = [];
 function simulate(dt) {
   const [sx, sy] = stick(), cp = CFG.player;
   const tx = sx * cp.maxSpeed, tz = sy * cp.maxSpeed;
@@ -647,23 +1050,37 @@ function simulate(dt) {
   const kf = 1 - Math.exp(-14 * dt);
   player.accel.x += ((player.vel.x - px) / dt - player.accel.x) * kf;
   player.accel.z += ((player.vel.z - pz) / dt - player.accel.z) * kf;
+  const ox = player.pos.x, oz = player.pos.z;
   player.pos.x += player.vel.x * dt; player.pos.z += player.vel.z * dt;
-  const lx = CFG.arena.hx - 0.9, lz = CFG.arena.hz - 0.9;
-  if (Math.abs(player.pos.x) > lx) { player.pos.x = Math.sign(player.pos.x) * lx; player.vel.x = 0; }
-  if (Math.abs(player.pos.z) > lz) { player.pos.z = Math.sign(player.pos.z) * lz; player.vel.z = 0; }
+  if (turntable.radius > 0) { const [fx, fz] = floorVelocity(player.pos.x, player.pos.z); player.pos.x += fx * dt * 0.85; player.pos.z += fz * dt * 0.85; }
+  const wn = containInPool(player.pos, 0.9);
+  if (wn) { const vn = player.vel.x * wn[0] + player.vel.z * wn[1]; if (vn > 0) { player.vel.x -= wn[0] * vn; player.vel.z -= wn[1] * vn; } }
+  if (turntable.propR > 0) pushFromPropeller(player.pos, 0.7, null);
+  const bh = collideBarriers(player.pos, ox, oz, 0.62);
+  if (bh) {
+    const speed = Math.hypot(player.vel.x, player.vel.z);
+    if (bh.b.state === 'open' || (bh.b.unlockColor == null && speed >= CFG.balance.crateBreakSpeed)) shatter(bh.b, player.pos.x, player.pos.z);
+    else { const vn = player.vel.x * bh.nx + player.vel.z * bh.nz; if (vn < 0) { player.vel.x -= bh.nx * vn; player.vel.z -= bh.nz * vn; } }
+  }
   const hit = pushOutOfBins(player.pos, 0.6); if (hit) player.vel[hit] = 0;
-  for (const b of bins) if (binGap(b, player.pos.x, player.pos.z) < shell.outer + BIN.reach) deposit(b);
+  for (const b of bins) if (b.active && binGap(b, player.pos.x, player.pos.z) < shell.outer + BIN.reach) deposit(b);
 
-  const on = magnetOn();
+  const on = magnetOn(), active = activeColor();
   // Capacity: pieces already on the magnet plus those flying towards it may not exceed the limit.
   let free = M.capacity - shell.pieces.length;
   for (const q of loose) if (q.attract) free--;
   magnet.level += ((on ? 1 : 0) - magnet.level) * (1 - Math.exp(-(on ? 14 : 8) * dt));
   for (let i = loose.length - 1; i >= 0; i--) {
     const p = loose[i];
+    if (p.pop < POP.dur) {
+      p.pop += dt;
+      const u = Math.min(1, p.pop / POP.dur);
+      p.mesh.scale.setScalar(u <= 0 ? 0.001 : easeOutBack(u));
+    }
     const dx = player.pos.x - p.x, dz = player.pos.z - p.z, d = Math.hypot(dx, dz);
-    if (!on && p.attract) p.attract = false; // magnet released: anything in flight drops
-    if (on && free > 0 && !p.attract && d < shell.attract) { p.attract = true; p.t = 0; p.vy = P.hop; free--; }
+    if (!on && p.attract) p.attract = false;
+    if (on && p.color === active && free > 0 && !p.attract && p.pop > 0 && d < shell.attract) { p.attract = true; p.t = 0; p.vy = P.hop; free--; }
+    const px0 = p.x, pz0 = p.z;
     if (p.attract) {
       p.t += dt;
       if (p.t > P.anticipation && d > 0.001) {
@@ -678,43 +1095,85 @@ function simulate(dt) {
       p.vy += (p.y < hover ? G * 0.35 : -G * 0.35) * dt; p.vy *= Math.exp(-1.2 * dt);
     } else {
       p.vy -= G * dt;
-      const damp = Math.exp(-(p.y <= p.rest + 0.001 ? 2.2 : 0.3) * dt); p.vx *= damp; p.vz *= damp;
+      // Friction is measured against the floor under the piece, so the turntable carries it.
+      const [fx, fz] = floorVelocity(p.x, p.z);
+      const grip = p.support ? 12 : p.y <= p.rest + 0.001 ? 2.2 : 0.3, damp = Math.exp(-grip * dt);
+      p.vx = fx + (p.vx - fx) * damp; p.vz = fz + (p.vz - fz) * damp;
     }
+    p.support = false;
     p.x += p.vx * dt; p.z += p.vz * dt; p.y += p.vy * dt;
     if (!p.attract && p.y < p.rest) { p.y = p.rest; p.vy = p.vy < -1 ? -p.vy * 0.18 : 0; }
     if (p.y < p.rest) { p.y = p.rest; if (p.vy < 0) p.vy = 0; }
-    const wx = CFG.arena.hx - 0.4 - R, wz = CFG.arena.hz - 0.4 - R;
-    if (Math.abs(p.x) > wx) { p.x = Math.sign(p.x) * wx; p.vx *= -0.4; }
-    if (Math.abs(p.z) > wz) { p.z = Math.sign(p.z) * wz; p.vz *= -0.4; }
-    const bh = pushOutOfBins(p, R); if (bh) p['v' + bh] *= -0.4;
+    const pw = containInPool(p, 0.4 + R);
+    if (pw) { const vn = p.vx * pw[0] + p.vz * pw[1]; if (vn > 0) { p.vx -= pw[0] * vn * 1.4; p.vz -= pw[1] * vn * 1.4; } }
+    const ph = collideBarriers(p, px0, pz0, R);
+    if (ph) { const vn = p.vx * ph.nx + p.vz * ph.nz; if (vn < 0) { p.vx -= ph.nx * vn * 1.4; p.vz -= ph.nz * vn * 1.4; } }
+    const bh2 = pushOutOfBins(p, R); if (bh2) p['v' + bh2] *= -0.4;
+    if (turntable.propR > 0) pushFromPropeller(p, R, p);
     p.spin *= Math.exp(-2 * dt); p.yaw += (p.spin + p.vx * 0.2) * dt;
     p.mesh.rotation.set(p.attract ? Math.sin(p.t * 9) * 0.25 : 0, p.yaw, p.lie * (p.attract ? Math.max(0, 1 - p.t * 3) : 1), 'YXZ');
-    if (d < shell.contact) {
-      if (on && shell.pieces.length < M.capacity) absorb(p);
+    // Contact is measured in 3D so pieces high up a pile can be passed under.
+    const d3 = Math.hypot(d, p.y - visual.position.y);
+    if (d3 < shell.contact && p.pop > 0) {
+      if (on && p.color === active && shell.pieces.length < M.capacity) absorb(p);
+      else if (on && p.color !== active && d3 < shell.contact * CFG.balance.wrongContactScale) hitWrong(p);
       else if (d > 0.001) {
-        // Magnet off: just a solid ball, so nudge the piece out of the way.
-        const nx = -dx / d, nz = -dz / d, push = shell.contact - d;
+        // Full magnet, or only grazing a wrong colour: the ball just shoves the piece aside.
+        const nx = -dx / d, nz = -dz / d, push = shell.contact - d3;
         p.x += nx * push; p.z += nz * push;
         const rv = (p.vx - player.vel.x) * nx + (p.vz - player.vel.z) * nz;
         if (rv < 0) { p.vx -= nx * rv * 1.3; p.vz -= nz * rv * 1.3; }
       }
     }
   }
-  for (let i = 0; i < loose.length; i++) {
-    const a = loose[i];
-    for (let j = i + 1; j < loose.length; j++) {
-      const b = loose[j], dx = b.x - a.x; if (dx > 2 * R || dx < -2 * R) continue;
-      const dz = b.z - a.z, d2 = dx * dx + dz * dz;
-      if (d2 >= 4 * R * R || d2 < 1e-8 || Math.abs(a.y - b.y) > 0.5) continue;
-      const d = Math.sqrt(d2), nx = dx / d, nz = dz / d, o = (2 * R - d) * 0.5;
-      a.x -= nx * o; a.z -= nz * o; b.x += nx * o; b.z += nz * o;
-      const rv = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
-      if (rv < 0) { const j2 = -rv * 0.6; a.vx -= nx * j2; a.vz -= nz * j2; b.vx += nx * j2; b.vz += nz * j2; }
+  // Piece-piece contacts as spheres in 3D: this is what stacks the pile and lets it slump when
+  // pieces underneath are pulled out. A piece resting on the floor does not get pushed down.
+  settled.length = 0;
+  for (const p of loose) if (!p.attract) settled.push(p);
+  settled.sort((a, b) => a.x - b.x);
+  for (let it = 0; it < 2; it++) {
+    for (let i = 0; i < settled.length; i++) {
+      const a = settled[i], ga = a.y <= a.rest + 1e-3;
+      for (let j = i + 1; j < settled.length; j++) {
+        const b = settled[j], dx = b.x - a.x; if (dx >= STACK) break;
+        const dz = b.z - a.z; if (dz >= STACK || dz <= -STACK) continue;
+        const dy = (b.y - b.rest) - (a.y - a.rest), d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= STACK * STACK || d2 < 1e-8) continue;
+        const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, nz = dz / d, o = STACK - d;
+        if (ny > 0.5 || ny < -0.5) {
+          // Resting on top of another piece (a shallow contact): static friction. Lift the upper
+          // piece straight up instead of along the normal, so a pile keeps its slope and only
+          // slumps once the pieces underneath are pulled away.
+          const up = ny > 0 ? b : a, low = ny > 0 ? a : b;
+          up.y = up.rest + (low.y - low.rest) + Math.sqrt(STACK * STACK - (dx * dx + dz * dz));
+          if (up.vy < low.vy) up.vy = low.vy;
+          up.support = true;
+          continue;
+        }
+        const gb = b.y <= b.rest + 1e-3;
+        let wa = 0.5, wb = 0.5;
+        if (ga && !gb && ny > 0.2) { wa = 0; wb = 1; } else if (gb && !ga && ny < -0.2) { wa = 1; wb = 0; }
+        a.x -= nx * o * wa; a.y -= ny * o * wa; a.z -= nz * o * wa;
+        b.x += nx * o * wb; b.y += ny * o * wb; b.z += nz * o * wb;
+        const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny + (b.vz - a.vz) * nz;
+        if (rv < 0) { const j2 = -rv * 0.5; a.vx -= nx * j2; a.vy -= ny * j2; a.vz -= nz * j2; b.vx += nx * j2; b.vy += ny * j2; b.vz += nz * j2; }
+        if (ny > 0.35) b.support = true; else if (ny < -0.35) a.support = true;
+      }
     }
   }
-  for (const p of loose) p.mesh.position.set(p.x, p.y, p.z);
+  for (const p of loose) {
+    if (p.y < p.rest) { p.y = p.rest; if (p.vy < 0) p.vy = 0; }
+    p.mesh.position.set(p.x, p.y, p.z);
+  }
+  drawLooseInstances(loose);
 
   time += dt;
+  if (turntable.speed > 0) {
+    turntable.angle += turntable.speed * dt;
+    if (turntable.disk) turntable.disk.rotation.y = turntable.angle;
+    propeller.rotation.y = turntable.angle * 1.6;
+  }
+  updateDebris(dt);
   magnetRoot.position.set(player.pos.x, 0, player.pos.z);
   tilt.step(tmp.set(player.accel.z * cp.tiltAccel + player.vel.z * cp.tiltSpeed, 0, -player.accel.x * cp.tiltAccel - player.vel.x * cp.tiltSpeed).clampLength(0, cp.maxTilt), dt);
   visual.rotation.set(tilt.value.x, 0, tilt.value.z);
@@ -782,16 +1241,19 @@ function frame(now) {
       fps = Math.round(frames / hudTimer); frames = 0; hudTimer = 0;
       adaptResolution();
       const comboText = combo.n > 1 && performance.now() - combo.last < 1400 ? ` &nbsp; Kombo x${combo.n}` : '';
-      const binText = bins.map(b => `<span style="color:#${PALETTE[b.color].toString(16).padStart(6, '0')}">&#9632;</span> ${b.count}`).join(' &nbsp;');
+      const waveText = game.waves.map((w, i) => {
+        const got = Math.min(w.total, bins[w.color].count), cur = i === game.wave;
+        return `<span style="${cur ? 'font-weight:800' : 'opacity:.6'}">${chip(w.color)} ${got}/${w.total}${got >= w.total ? ' ✓' : ''}</span>`;
+      }).join(' &nbsp;');
       const n = shell.pieces.length, isFull = n >= M.capacity;
-      hud.innerHTML = `Taşınan: <span style="${isFull ? 'color:#FF2E4D' : ''}">${n}/${M.capacity}${isFull ? ' DOLU – kutuya götür' : ''}</span> &nbsp; Kutular: ${binText}${comboText} &nbsp; <span style="opacity:.55">${fps} FPS</span>`;
+      hud.innerHTML = `<b>Level ${index1()} / ${LEVELS.length}</b> · ${game.level.levelName}<br>${waveText}<br>Aktif: ${chip(activeColor())} ${NAMES[activeColor()]} &nbsp; Taşınan: <span style="${isFull ? 'color:#FF2E4D' : ''}">${n}/${M.capacity}${isFull ? ' DOLU – kutuya götür' : ''}</span>${comboText} &nbsp; <span style="opacity:.55">${fps} FPS</span>`;
     }
   }
 }
 requestAnimationFrame(frame);
 document.addEventListener('visibilitychange', () => { last = performance.now(); input.id = null; keysDown.clear(); });
 addEventListener('error', () => { errBox.style.display = 'flex'; });
-window.__magnet = { player, loose, shell, absorb, magnet, bins, flying, game, setupLevel, startLevel };
+window.__magnet = { player, loose, shell, absorb, magnet, bins, flying, game, barriers, pool, turntable, piecePool, brickPool, loadLevel, startLevel, LEVELS, renderer, composer, bloom, grade, scene, camera };
 </script>
 <script>
 // A failed module import never reaches the module's own error handler, so check from outside.
