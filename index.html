@@ -13,8 +13,6 @@
   .stick { position: fixed; left: 0; top: 0; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .15s; }
   #stickBase { width: 120px; height: 120px; margin: -60px 0 0 -60px; border: 2px solid rgba(51,53,63,.22); background: rgba(255,255,255,.18); }
   #stickKnob { width: 46px; height: 46px; margin: -23px 0 0 -23px; background: rgba(51,53,63,.32); }
-  #magBtn { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: max(28px, env(safe-area-inset-bottom)); width: 96px; height: 96px; border-radius: 50%; display: none; align-items: center; justify-content: center; font: 700 13px system-ui, sans-serif; letter-spacing: .04em; color: #33353f; background: rgba(255,255,255,.35); border: 2px solid rgba(51,53,63,.25); transition: background .12s, color .12s, transform .12s; touch-action: none; }
-  #magBtn.on { background: var(--mag, #FF5A5F); color: #fff; border-color: transparent; transform: scale(1.08); }
 </style>
 <script type="importmap">
 { "imports": {
@@ -27,8 +25,7 @@
 <div id="hud"></div>
 <div id="stickBase" class="stick"></div>
 <div id="stickKnob" class="stick"></div>
-<div id="hint">W A S D / ok tuşlarıyla sür &middot; Space veya Enter basılıyken mıknatıs açık &middot; kendi rengindeki parçaları topla</div>
-<div id="magBtn">MIKNATIS</div>
+<div id="hint">W A S D / ok tuşlarına basılıyken mıknatıs açık &middot; parçaları topla, aynı renkteki kutuya götür</div>
 <div id="err">Three.js yüklenemedi. İnternet bağlantınızı kontrol edip sayfayı yenileyin.</div>
 <script type="module">
 import * as THREE from 'three';
@@ -43,18 +40,18 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
 
 const CFG = {
   arena: { hx: 17, hz: 26 },
-  player: { color: 0, maxSpeed: 9, accel: 9, decel: 6, dragRatio: 0.14, deadZone: 0.05, exponent: 1.15, maxTilt: 0.45, tiltAccel: 0.018, tiltSpeed: 0.012 },
-  magnet: { coreRadius: 0.55, shellGap: 0.36, flatten: 0.72, jitter: 0.05, baseAttract: 3.4, attractPerShell: 0.45, lag: 0.05 },
-  pull: { accel: 42, exponent: 1.7, gain: 2.4, base: 0.3, swirl: 0.4, anticipation: 0.12, hop: 3.2, maxSpeed: 14 },
+  player: { color: 0, maxSpeed: 14, accel: 13, decel: 9, dragRatio: 0.14, deadZone: 0.05, exponent: 1.15, maxTilt: 0.45, tiltAccel: 0.018, tiltSpeed: 0.012 },
+  magnet: { coreRadius: 0.55, shellGap: 0.36, flatten: 0.72, jitter: 0.05, baseAttract: 3.4, attractPerShell: 0.45, lag: 0.05, capacity: 20 },
+  pull: { accel: 70, exponent: 1.7, gain: 2.4, base: 0.4, swirl: 0.4, anticipation: 0.06, hop: 3.2, maxSpeed: 22 },
   wrongPush: 6.5,
   pieceRadius: 0.3,
-  clusters: 22, clusterSpacing: 0.62, clusterSeparation: 4.6, playerColorWeight: 0.5, foreignInCluster: 0.12,
+  clusters: 22, clusterSpacing: 0.62, clusterSeparation: 4.6, playerColorWeight: 0.25, foreignInCluster: 0.12,
 };
 const IS_MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const QUALITY = IS_MOBILE
   ? { targetFps: 30, pixelRatio: 1.25, minPixelRatio: 0.75, msaa: 2, shadowMap: 1024, physical: false }
   : { targetFps: 60, pixelRatio: 1.5, minPixelRatio: 1.0, msaa: 4, shadowMap: 2048, physical: true };
-const PALETTE = [0xFF5A5F, 0x3A86FF, 0xFFBE0B, 0x06D6A0];
+const PALETTE = [0xFF2E4D, 0x1F6BFF, 0xFFC300, 0x00D98B];
 const NAMES = ['Mercan', 'Kobalt', 'Hardal', 'Zümrüt'];
 const GOLDEN = 2.399963229728653;
 const CAM_BASE = 21; // camera distance at the start; larger shows more of the arena
@@ -107,12 +104,14 @@ composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.35, 1.6);
 composer.addPass(bloom);
 const grade = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, vignette: { value: 0.32 }, time: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, vignette: { value: 0.32 }, time: { value: 0 }, saturation: { value: 1.35 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float vignette; uniform float time; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float vignette; uniform float time; uniform float saturation; varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)) + time) * 43758.5453); }
     void main(){
       vec4 c = texture2D(tDiffuse, vUv);
+      float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+      c.rgb = max(mix(vec3(luma), c.rgb, saturation), 0.0);
       vec2 d = vUv - 0.5; d.x *= 1.4;
       c.rgb *= 1.0 - vignette * smoothstep(0.25, 0.95, dot(d, d) * 2.2);
       c.rgb += (hash(vUv * 1000.0) - 0.5) * 0.012;
@@ -235,8 +234,51 @@ const GEO = {
 };
 const KINDS = ['nut', 'bolt', 'cube'];
 const MATS = PALETTE.map(c => new (QUALITY.physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
-  color: c, metalness: 0.55, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 1.1,
+  // Low metalness: metals tint reflections grey, which washed the colours out.
+  color: c, emissive: c, emissiveIntensity: 0.12, metalness: 0.15, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.1, envMapIntensity: 0.9,
 }));
+
+// ---------- bins ----------
+// One open-top box per colour, against the middle of each wall. Drive up to a box and the
+// pieces of its colour you are carrying fly into it.
+const BIN = { half: 1.5, h: 0.95, t: 0.16, cap: 40, reach: 0.6 };
+const bins = [];
+{
+  const { hx, hz } = CFG.arena, inset = 0.45 + BIN.half + 0.1;
+  const spots = [[0, -hz + inset], [hx - inset, 0], [-hx + inset, 0], [0, hz - inset]];
+  spots.forEach(([x, z], color) => {
+    const group = new THREE.Group(); group.position.set(x, 0, z); scene.add(group);
+    const mat = new (QUALITY.physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
+      color: PALETTE[color], emissive: PALETTE[color], emissiveIntensity: 0.12, metalness: 0.1, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.15,
+    });
+    const rimMat = new THREE.MeshStandardMaterial({ color: PALETTE[color], emissive: PALETTE[color], emissiveIntensity: 1.2, roughness: 0.4 });
+    const S = BIN.half * 2, t = BIN.t, h = BIN.h, e = BIN.half - t / 2;
+    const parts = [[0, 0.06, 0, S, 0.12, S], [0, h / 2, -e, S, h, t], [0, h / 2, e, S, h, t], [-e, h / 2, 0, t, h, S - 2 * t], [e, h / 2, 0, t, h, S - 2 * t]];
+    for (const [px, py, pz, w, hh, d] of parts) {
+      const m = new THREE.Mesh(new RoundedBoxGeometry(w, hh, d, 2, Math.min(w, hh, d) * 0.45), mat);
+      m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; group.add(m);
+    }
+    for (const [px, pz, w, d] of [[0, -e, S, t * 0.5], [0, e, S, t * 0.5], [-e, 0, t * 0.5, S], [e, 0, t * 0.5, S]]) {
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), rimMat);
+      rim.position.set(px, h + 0.01, pz); group.add(rim);
+    }
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(S + 1.6, S + 1.6),
+      new THREE.MeshBasicMaterial({ color: PALETTE[color], transparent: true, opacity: 0.16, depthWrite: false }));
+    pad.rotation.x = -Math.PI / 2; pad.position.set(x, 0.015, z); scene.add(pad);
+    bins.push({ color, x, z, group, rimMat, pad, count: 0, stored: [], glow: 0, bounce: new Spring(260, 0.3, new THREE.Vector3(1, 1, 1)) });
+  });
+}
+// Keep a circle of radius r (centre o.x, o.z) out of every box; returns the axis it was pushed on.
+function pushOutOfBins(o, r) {
+  for (const b of bins) {
+    const e = BIN.half + r, dx = o.x - b.x, dz = o.z - b.z;
+    if (Math.abs(dx) >= e || Math.abs(dz) >= e) continue;
+    if (e - Math.abs(dx) < e - Math.abs(dz)) { o.x = b.x + Math.sign(dx || 1) * e; return 'x'; }
+    o.z = b.z + Math.sign(dz || 1) * e; return 'z';
+  }
+  return null;
+}
+const binGap = (b, x, z) => Math.hypot(Math.max(0, Math.abs(x - b.x) - BIN.half), Math.max(0, Math.abs(z - b.z) - BIN.half));
 
 // ---------- magnet ----------
 const player = { pos: new THREE.Vector3(0, 0, 20), vel: new THREE.Vector3(), accel: new THREE.Vector3(), color: CFG.player.color };
@@ -333,6 +375,7 @@ function populate() {
     const c = { x: rand(-hx + 3, hx - 3), z: rand(-hz + 3, hz - 3) };
     if (Math.hypot(c.x - player.pos.x, c.z - player.pos.z) < 4.5) continue;
     if (centers.some(o => Math.hypot(o.x - c.x, o.z - c.z) < CFG.clusterSeparation)) continue;
+    if (bins.some(b => binGap(b, c.x, c.z) < 3)) continue;
     centers.push(c);
   }
   for (const c of centers) {
@@ -366,17 +409,10 @@ function absorb(p) {
   }
   const sp = new Spring(rand(170, 250), 0.55, m.position);
   sp.velocity.set(p.vx, 0, p.vz).multiplyScalar(0.35);
-  shell.pieces.push({ mesh: m, spring: sp, scale: new Spring(180, 0.4, new THREE.Vector3(1.3, 0, 0)), q, phase: rand(0, 6.28) });
+  shell.pieces.push({ mesh: m, color: p.color, spring: sp, scale: new Spring(180, 0.4, new THREE.Vector3(1.3, 0, 0)), q, phase: rand(0, 6.28) });
   squash.velocity.add(new THREE.Vector3(0.6, -1.4, 0.6).multiplyScalar(1.4));
   refreshSize();
   combo.add();
-}
-function repel(p) {
-  let dx = p.x - player.pos.x, dz = p.z - player.pos.z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
-  const k = CFG.wrongPush / Math.hypot(1, 0.55);
-  p.vx = dx * k; p.vz = dz * k; p.vy = 0.55 * k; p.spin = rand(-8, 8); p.attract = false;
-  squash.velocity.add(new THREE.Vector3(-dx * 0.5, 1, -dz * 0.5).multiplyScalar(3.6));
-  flash = 1; combo.reset();
 }
 const combo = {
   n: 0, last: 0,
@@ -384,29 +420,54 @@ const combo = {
   reset() { this.n = 0; },
 };
 
+// ---------- deposit ----------
+const flying = [];
+function deposit(bin) {
+  let k = 0;
+  for (let i = shell.pieces.length - 1; i >= 0; i--) {
+    const sp = shell.pieces[i]; if (sp.color !== bin.color) continue;
+    shell.pieces.splice(i, 1);
+    scene.attach(sp.mesh); // keep its world transform while it leaves the magnet
+    const to = new THREE.Vector3(bin.x + rand(-1, 1) * (BIN.half - 0.45), rand(0.3, 0.55), bin.z + rand(-1, 1) * (BIN.half - 0.45));
+    flying.push({ mesh: sp.mesh, from: sp.mesh.position.clone(), to, t: -Math.min(k * 0.03, 0.5), dur: rand(0.4, 0.52), bin,
+      spin: new THREE.Vector3(rand(-9, 9), rand(-9, 9), rand(-9, 9)) });
+    k++;
+  }
+  if (k) { refreshSize(); squash.velocity.add(new THREE.Vector3(-0.6, 1.2, -0.6)); }
+}
+function updateFlying(dt) {
+  for (let i = flying.length - 1; i >= 0; i--) {
+    const f = flying[i]; f.t += dt; if (f.t < 0) continue;
+    const u = Math.min(1, f.t / f.dur);
+    f.mesh.position.lerpVectors(f.from, f.to, u);
+    f.mesh.position.y += Math.sin(u * Math.PI) * (1.4 + f.from.distanceTo(f.to) * 0.25);
+    f.mesh.rotation.x += f.spin.x * dt; f.mesh.rotation.y += f.spin.y * dt; f.mesh.rotation.z += f.spin.z * dt;
+    f.mesh.scale.setScalar(THREE.MathUtils.lerp(f.mesh.scale.x, 1, 1 - Math.exp(-8 * dt)));
+    if (u < 1) continue;
+    flying.splice(i, 1);
+    const b = f.bin;
+    b.group.attach(f.mesh); b.stored.push(f.mesh);
+    if (b.stored.length > BIN.cap) b.group.remove(b.stored.shift());
+    b.count++; b.glow = 1;
+    b.bounce.velocity.add(new THREE.Vector3(0.8, -1.6, 0.8));
+  }
+  for (const b of bins) {
+    b.group.scale.copy(b.bounce.step(tmpOne, dt));
+    b.glow = Math.max(0, b.glow - dt * 2.5);
+    b.rimMat.emissiveIntensity = 1.2 + b.glow * 4 + 0.25 * Math.sin(time * 3 + b.color);
+    b.pad.material.opacity = 0.16 + b.glow * 0.25;
+  }
+}
+const tmpOne = new THREE.Vector3(1, 1, 1);
+
 // ---------- input ----------
 const input = { id: null, ox: 0, oy: 0, cx: 0, cy: 0 };
 const hint = document.getElementById('hint');
-if (IS_MOBILE) hint.textContent = 'Ekrana basıp sürükle · MIKNATIS düğmesini basılı tut · kendi rengindeki parçaları topla';
+if (IS_MOBILE) hint.textContent = 'Ekrana basıp sürükle · parçaları topla, aynı renkteki kutuya götür';
 
-// Magnetism: on only while Space / Enter (or the on-screen button) is held down.
-const magnet = { keys: new Set(), touchId: null, level: 0 };
-const magnetOn = () => magnet.keys.size > 0 || magnet.touchId !== null;
-const magBtn = document.getElementById('magBtn');
-magBtn.style.setProperty('--mag', '#' + PALETTE[player.color].toString(16).padStart(6, '0'));
-if (IS_MOBILE) magBtn.style.display = 'flex';
-magBtn.addEventListener('pointerdown', e => {
-  e.stopPropagation(); e.preventDefault();
-  magnet.touchId = e.pointerId; hint.style.opacity = 0;
-});
-const magRelease = e => { if (e.pointerId === magnet.touchId) magnet.touchId = null; };
-addEventListener('pointerup', magRelease); addEventListener('pointercancel', magRelease);
-addEventListener('keydown', e => {
-  if ((e.code !== 'Space' && e.code !== 'Enter' && e.code !== 'NumpadEnter') || e.ctrlKey || e.metaKey || e.altKey) return;
-  e.preventDefault(); magnet.keys.add(e.code); hint.style.opacity = 0;
-});
-addEventListener('keyup', e => magnet.keys.delete(e.code));
-addEventListener('blur', () => { magnet.keys.clear(); magnet.touchId = null; });
+// Magnetism: on only while a movement key (W A S D / arrows) is held, or while dragging on touch.
+const magnet = { level: 0 };
+const magnetOn = () => keysDown.size > 0 || input.id !== null;
 
 addEventListener('pointerdown', e => {
   if (input.id !== null) return;
@@ -490,15 +551,19 @@ function simulate(dt) {
   const lx = CFG.arena.hx - 0.9, lz = CFG.arena.hz - 0.9;
   if (Math.abs(player.pos.x) > lx) { player.pos.x = Math.sign(player.pos.x) * lx; player.vel.x = 0; }
   if (Math.abs(player.pos.z) > lz) { player.pos.z = Math.sign(player.pos.z) * lz; player.vel.z = 0; }
+  const hit = pushOutOfBins(player.pos, 0.6); if (hit) player.vel[hit] = 0;
+  for (const b of bins) if (binGap(b, player.pos.x, player.pos.z) < shell.outer + BIN.reach) deposit(b);
 
   const on = magnetOn();
+  // Capacity: pieces already on the magnet plus those flying towards it may not exceed the limit.
+  let free = M.capacity - shell.pieces.length;
+  for (const q of loose) if (q.attract) free--;
   magnet.level += ((on ? 1 : 0) - magnet.level) * (1 - Math.exp(-(on ? 14 : 8) * dt));
-  magBtn.classList.toggle('on', on);
   for (let i = loose.length - 1; i >= 0; i--) {
     const p = loose[i];
     const dx = player.pos.x - p.x, dz = player.pos.z - p.z, d = Math.hypot(dx, dz);
     if (!on && p.attract) p.attract = false; // magnet released: anything in flight drops
-    if (on && p.color === player.color && !p.attract && d < shell.attract) { p.attract = true; p.t = 0; p.vy = P.hop; }
+    if (on && free > 0 && !p.attract && d < shell.attract) { p.attract = true; p.t = 0; p.vy = P.hop; free--; }
     if (p.attract) {
       p.t += dt;
       if (p.t > P.anticipation && d > 0.001) {
@@ -521,10 +586,11 @@ function simulate(dt) {
     const wx = CFG.arena.hx - 0.4 - R, wz = CFG.arena.hz - 0.4 - R;
     if (Math.abs(p.x) > wx) { p.x = Math.sign(p.x) * wx; p.vx *= -0.4; }
     if (Math.abs(p.z) > wz) { p.z = Math.sign(p.z) * wz; p.vz *= -0.4; }
+    const bh = pushOutOfBins(p, R); if (bh) p['v' + bh] *= -0.4;
     p.spin *= Math.exp(-2 * dt); p.yaw += (p.spin + p.vx * 0.2) * dt;
     p.mesh.rotation.set(p.attract ? Math.sin(p.t * 9) * 0.25 : 0, p.yaw, p.lie * (p.attract ? Math.max(0, 1 - p.t * 3) : 1), 'YXZ');
     if (d < shell.contact) {
-      if (on) { p.color === player.color ? absorb(p) : repel(p); }
+      if (on && shell.pieces.length < M.capacity) absorb(p);
       else if (d > 0.001) {
         // Magnet off: just a solid ball, so nudge the piece out of the way.
         const nx = -dx / d, nz = -dz / d, push = shell.contact - d;
@@ -555,7 +621,8 @@ function simulate(dt) {
   visual.scale.copy(squash.step(new THREE.Vector3(1, 1, 1), dt));
   core.rotation.y += dt * 0.6; core.rotation.x = Math.sin(time * 0.7) * 0.15; ringA.rotation.y += dt * 1.1; ringB.rotation.y -= dt * 0.8;
   flash = Math.max(0, flash - dt * 3);
-  const ml = magnet.level;
+  const full = shell.pieces.length >= M.capacity;
+  const ml = magnet.level * (full ? 0.35 + 0.35 * Math.sin(time * 9) : 1);
   ringMat.emissiveIntensity = (0.5 + 2.1 * ml) + flash * 5 + 0.3 * ml * Math.sin(time * 2.4);
 
   const lagX = -player.accel.x * M.lag, lagZ = -player.accel.z * M.lag;
@@ -571,6 +638,7 @@ function simulate(dt) {
   field.position.set(player.pos.x, 0.03, player.pos.z); field.scale.set(fs, fs, 1);
   fieldMat.uniforms.time.value = time; fieldMat.uniforms.power.value = ml;
   grade.uniforms.time.value = time % 10;
+  updateFlying(dt);
   glowMat.uniforms.power.value = 0.25 + 0.75 * ml + flash * 2.5 + 0.12 * ml * Math.sin(time * 2.4);
 }
 
@@ -614,14 +682,16 @@ function frame(now) {
       fps = Math.round(frames / hudTimer); frames = 0; hudTimer = 0;
       adaptResolution();
       const comboText = combo.n > 1 && performance.now() - combo.last < 1400 ? ` &nbsp; Kombo x${combo.n}` : '';
-      hud.innerHTML = `${NAMES[player.color]} mıknatıs &nbsp; Parça: ${shell.pieces.length} &nbsp; Çap: ${shell.outer.toFixed(2)}${comboText} &nbsp; <span style="opacity:.55">${fps} FPS</span>`;
+      const binText = bins.map(b => `<span style="color:#${PALETTE[b.color].toString(16).padStart(6, '0')}">&#9632;</span> ${b.count}`).join(' &nbsp;');
+      const n = shell.pieces.length, isFull = n >= M.capacity;
+      hud.innerHTML = `Taşınan: <span style="${isFull ? 'color:#FF2E4D' : ''}">${n}/${M.capacity}${isFull ? ' DOLU – kutuya götür' : ''}</span> &nbsp; Kutular: ${binText} &nbsp; Toplam: ${bins.reduce((a, b) => a + b.count, 0)}${comboText} &nbsp; <span style="opacity:.55">${fps} FPS</span>`;
     }
   }
 }
 requestAnimationFrame(frame);
-document.addEventListener('visibilitychange', () => { last = performance.now(); input.id = null; keysDown.clear(); magnet.keys.clear(); magnet.touchId = null; });
+document.addEventListener('visibilitychange', () => { last = performance.now(); input.id = null; keysDown.clear(); });
 addEventListener('error', () => { errBox.style.display = 'flex'; });
-window.__magnet = { player, loose, shell, absorb, magnet };
+window.__magnet = { player, loose, shell, absorb, magnet, bins, flying };
 </script>
 <script>
 // A failed module import never reaches the module's own error handler, so check from outside.
