@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Magnet Crowd</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #ede6d9; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+  canvas { display: block; touch-action: none; }
+  #hud { position: fixed; left: max(16px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); font: 600 clamp(13px, 2.2vmin, 20px)/1.3 system-ui, sans-serif; color: #33353f; pointer-events: none; text-shadow: 0 1px 0 rgba(255,255,255,.6); }
+  #hint { position: fixed; left: 0; right: 0; bottom: max(24px, env(safe-area-inset-bottom)); text-align: center; font: 500 clamp(14px, 2.4vmin, 18px) system-ui, sans-serif; color: #33353f; opacity: .75; pointer-events: none; transition: opacity .6s; }
+  #err { position: fixed; inset: 0; display: none; background: #ede6d9; align-items: center; justify-content: center; padding: 24px; text-align: center; font: 18px system-ui, sans-serif; color: #33353f; }
+  .stick { position: fixed; left: 0; top: 0; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .15s; }
+  #stickBase { width: 120px; height: 120px; margin: -60px 0 0 -60px; border: 2px solid rgba(51,53,63,.22); background: rgba(255,255,255,.18); }
+  #stickKnob { width: 46px; height: 46px; margin: -23px 0 0 -23px; background: rgba(51,53,63,.32); }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hud"></div>
+<div id="stickBase" class="stick"></div>
+<div id="stickKnob" class="stick"></div>
+<div id="hint">Ekrana basıp sürükle veya W A S D / ok tuşlarını kullan &middot; kendi rengindeki parçaları topla</div>
+<div id="err">Three.js yüklenemedi. İnternet bağlantınızı kontrol edip sayfayı yenileyin.</div>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
+
+const CFG = {
+  arena: { hx: 17, hz: 26 },
+  player: { color: 0, maxSpeed: 9, accel: 9, decel: 6, dragRatio: 0.14, deadZone: 0.05, exponent: 1.15, maxTilt: 0.45, tiltAccel: 0.018, tiltSpeed: 0.012 },
+  magnet: { coreRadius: 0.55, shellGap: 0.36, flatten: 0.72, jitter: 0.05, baseAttract: 3.4, attractPerShell: 0.45, lag: 0.05 },
+  pull: { accel: 42, exponent: 1.7, gain: 2.4, base: 0.3, swirl: 0.4, anticipation: 0.12, hop: 3.2, maxSpeed: 14 },
+  wrongPush: 6.5,
+  pieceRadius: 0.3,
+  clusters: 22, clusterSpacing: 0.62, clusterSeparation: 4.6, playerColorWeight: 0.5, foreignInCluster: 0.12,
+};
+const IS_MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const QUALITY = IS_MOBILE
+  ? { targetFps: 30, pixelRatio: 1.25, minPixelRatio: 0.75, msaa: 2, shadowMap: 1024, physical: false }
+  : { targetFps: 60, pixelRatio: 1.5, minPixelRatio: 1.0, msaa: 4, shadowMap: 2048, physical: true };
+const PALETTE = [0xFF5A5F, 0x3A86FF, 0xFFBE0B, 0x06D6A0];
+const NAMES = ['Mercan', 'Kobalt', 'Hardal', 'Zümrüt'];
+const GOLDEN = 2.399963229728653;
+const CAM_BASE = 21; // camera distance at the start; larger shows more of the arena
+
+class Spring {
+  constructor(k, zeta, value = new THREE.Vector3()) {
+    this.k = k; this.c = 2 * zeta * Math.sqrt(k);
+    this.value = value.clone(); this.velocity = new THREE.Vector3();
+  }
+  step(target, dt) {
+    const n = Math.max(1, Math.ceil(dt * 90)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.velocity.x += ((target.x - this.value.x) * this.k - this.velocity.x * this.c) * h;
+      this.velocity.y += ((target.y - this.value.y) * this.k - this.velocity.y * this.c) * h;
+      this.velocity.z += ((target.z - this.value.z) * this.k - this.velocity.z * this.c) * h;
+      this.value.x += this.velocity.x * h; this.value.y += this.velocity.y * h; this.value.z += this.velocity.z * h;
+    }
+    return this.value;
+  }
+}
+const rand = (a, b) => a + Math.random() * (b - a);
+
+// ---------- renderer ----------
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+// Never supersample past the screen's own density: forcing >=1.5 on a 1x screen tripled the
+// pixel count on top of 4x MSAA and overloaded integrated GPUs until the WebGL context was lost.
+let pixelRatio = Math.max(QUALITY.minPixelRatio, Math.min(devicePixelRatio, QUALITY.pixelRatio));
+renderer.setPixelRatio(pixelRatio);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;
+document.body.appendChild(renderer.domElement);
+
+const BG = 0xe9e2d6;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(BG);
+scene.fog = new THREE.Fog(BG, 26, 60);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
+
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
+const msaaTarget = new THREE.WebGLRenderTarget(1, 1, { samples: QUALITY.msaa, type: THREE.HalfFloatType });
+const composer = new EffectComposer(renderer, msaaTarget);
+// Only the RenderPass target needs MSAA. With this pass list (grade + output both swap) the
+// RenderPass always draws into renderTarget1, so renderTarget2 can be a plain target.
+composer.renderTarget2.samples = 0;
+composer.setPixelRatio(pixelRatio);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.35, 1.6);
+composer.addPass(bloom);
+const grade = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, vignette: { value: 0.32 }, time: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float vignette; uniform float time; varying vec2 vUv;
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)) + time) * 43758.5453); }
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      vec2 d = vUv - 0.5; d.x *= 1.4;
+      c.rgb *= 1.0 - vignette * smoothstep(0.25, 0.95, dot(d, d) * 2.2);
+      c.rgb += (hash(vUv * 1000.0) - 0.5) * 0.012;
+      gl_FragColor = c; }`,
+});
+composer.addPass(grade);
+composer.addPass(new OutputPass());
+
+// Portrait screens see far less to the sides, so pull the camera back (and push the fog and
+// shadow area out with it) until roughly the same width of arena stays in view.
+let viewScale = 1;
+function resize() {
+  const w = innerWidth, h = innerHeight, aspect = w / h;
+  renderer.setSize(w, h); composer.setSize(w, h);
+  camera.aspect = aspect;
+  camera.fov = aspect < 1 ? 50 : 42;
+  camera.updateProjectionMatrix();
+  viewScale = aspect < 1 ? Math.min(1.75, 1 + (1 - aspect) * 1.25) : 1;
+  scene.fog.near = 36 * viewScale; scene.fog.far = 80 * viewScale;
+  if (typeof sun !== 'undefined') fitShadow();
+}
+addEventListener('resize', resize);
+
+const sun = new THREE.DirectionalLight(0xfff1df, 2.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(QUALITY.shadowMap, QUALITY.shadowMap);
+Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 60 });
+sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.02;
+scene.add(sun, sun.target);
+function fitShadow() {
+  const e = 18 * viewScale;
+  Object.assign(sun.shadow.camera, { left: -e, right: e, top: e, bottom: -e, far: 75 * viewScale });
+  sun.shadow.camera.updateProjectionMatrix();
+}
+resize();
+const fill = new THREE.DirectionalLight(0xc9dcff, 0.45);
+fill.position.set(-10, 8, -6);
+scene.add(fill);
+scene.add(new THREE.HemisphereLight(0xf2f5fb, 0xcfc2ab, 0.35));
+
+// ---------- arena ----------
+function floorTexture() {
+  const S = 1024, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#cfc6b6'; g.fillRect(0, 0, S, S);
+  const gap = 10, r = 26, half = S / 2;
+  for (let ty = 0; ty < 2; ty++) for (let tx = 0; tx < 2; tx++) {
+    const x = tx * half + gap / 2, y = ty * half + gap / 2, w = half - gap;
+    const alt = (tx + ty) % 2;
+    const grad = g.createLinearGradient(x, y, x + w, y + w);
+    grad.addColorStop(0, alt ? '#efe8dc' : '#f4eee4');
+    grad.addColorStop(1, alt ? '#e4dccd' : '#ebe4d8');
+    g.fillStyle = grad;
+    g.beginPath(); g.roundRect(x, y, w, w, r); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(x + r, y + 2); g.lineTo(x + w - r, y + 2); g.moveTo(x + 2, y + r); g.lineTo(x + 2, y + w - r); g.stroke();
+    g.strokeStyle = 'rgba(120,105,85,0.18)';
+    g.beginPath(); g.moveTo(x + r, y + w - 2); g.lineTo(x + w - r, y + w - 2); g.moveTo(x + w - 2, y + r); g.lineTo(x + w - 2, y + w - r); g.stroke();
+  }
+  const img = g.getImageData(0, 0, S, S), px = img.data;
+  for (let i = 0; i < px.length; i += 4) { const n = (Math.random() - 0.5) * 6; px[i] += n; px[i + 1] += n; px[i + 2] += n; }
+  g.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return tex;
+}
+{
+  const { hx, hz } = CFG.arena;
+  const W = (hx + 14) * 2, D = (hz + 14) * 2, tile = 2.4;
+  const tex = floorTexture(); tex.repeat.set(W / (tile * 2), D / (tile * 2));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D),
+    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82, metalness: 0, envMapIntensity: 0.6 }));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+  const wallMat = new (QUALITY.physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({ color: 0x2c2f38, metalness: 0.85, roughness: 0.28, clearcoat: 0.6, clearcoatRoughness: 0.2 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: PALETTE[CFG.player.color], emissive: PALETTE[CFG.player.color], emissiveIntensity: 0.9, roughness: 0.4 });
+  const t = 0.9, h = 0.6;
+  [[0, -hz, hx * 2 + t * 2, t], [0, hz, hx * 2 + t * 2, t], [-hx, 0, t, hz * 2], [hx, 0, t, hz * 2]].forEach(([x, z, w, d]) => {
+    const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 0.16), wallMat);
+    m.position.set(x, h / 2, z); m.castShadow = m.receiveShadow = true; scene.add(m);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(w > d ? w - 0.6 : 0.06, 0.04, d > w ? d - 0.6 : 0.06), trimMat);
+    trim.position.set(x, h + 0.005, z); scene.add(trim);
+  });
+}
+
+// ---------- procedural piece geometry ----------
+function hexShape(r, hole) {
+  const s = new THREE.Shape();
+  for (let i = 0; i < 6; i++) { const a = Math.PI / 3 * i; i ? s.lineTo(Math.cos(a) * r, Math.sin(a) * r) : s.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+  s.closePath();
+  if (hole) { const p = new THREE.Path(); p.absarc(0, 0, hole, 0, Math.PI * 2, true); s.holes.push(p); }
+  return s;
+}
+function extrude(shape, depth, bevel) {
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 32 });
+  g.deleteAttribute('uv'); g.clearGroups();
+  g.translate(0, 0, -depth / 2); g.rotateX(-Math.PI / 2);
+  return BufferGeometryUtils.toCreasedNormals(g, Math.PI / 5);
+}
+function lathe(profile, segments = 32) {
+  const g = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
+  g.deleteAttribute('uv');
+  return BufferGeometryUtils.toCreasedNormals(g.toNonIndexed(), Math.PI / 4);
+}
+const GEO = {
+  nut: (() => {
+    const body = extrude(hexShape(0.29, 0.135), 0.15, 0.035);
+    const ring = lathe([[0.135, 0.11], [0.12, 0.095], [0.12, -0.095], [0.135, -0.11]]);
+    return BufferGeometryUtils.mergeGeometries([body, ring]);
+  })(),
+  cube: (() => { const g = new RoundedBoxGeometry(0.4, 0.4, 0.4, 4, 0.07); g.deleteAttribute('uv'); return g; })(),
+  bolt: (() => {
+    const head = extrude(hexShape(0.23, 0), 0.08, 0.035); head.translate(0, 0.2, 0);
+    const profile = [[0, 0.15], [0.115, 0.15], [0.115, 0.1]];
+    for (let y = 0.1; y > -0.3; y -= 0.05) profile.push([0.09, y - 0.025], [0.115, y - 0.05]);
+    profile.push([0.07, -0.37], [0, -0.37]);
+    return BufferGeometryUtils.mergeGeometries([head, lathe(profile.reverse())]);
+  })(),
+};
+const KINDS = ['nut', 'bolt', 'cube'];
+const MATS = PALETTE.map(c => new (QUALITY.physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
+  color: c, metalness: 0.55, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 1.1,
+}));
+
+// ---------- magnet ----------
+const player = { pos: new THREE.Vector3(0, 0, 20), vel: new THREE.Vector3(), accel: new THREE.Vector3(), color: CFG.player.color };
+const magnetRoot = new THREE.Group(); scene.add(magnetRoot);
+const visual = new THREE.Group(); visual.position.y = 0.6; magnetRoot.add(visual);
+const shellRoot = new THREE.Group(); visual.add(shellRoot);
+
+const coreMat = new (QUALITY.physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({ color: 0x1d2028, metalness: 1, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 });
+const core = new THREE.Group(); visual.add(core);
+const coreBody = new THREE.Mesh(lathe([[0, 0.46], [0.16, 0.44], [0.3, 0.36], [0.4, 0.22], [0.44, 0.06], [0.44, -0.06], [0.4, -0.22], [0.3, -0.36], [0.16, -0.44], [0, -0.46]].reverse(), 48), coreMat);
+coreBody.castShadow = true; core.add(coreBody);
+const ringMat = new THREE.MeshStandardMaterial({ color: PALETTE[player.color], emissive: PALETTE[player.color], emissiveIntensity: 2.6, roughness: 0.3 });
+const band = new THREE.Mesh(new THREE.TorusGeometry(0.445, 0.028, 12, 64), ringMat);
+band.rotation.x = Math.PI / 2; core.add(band);
+for (const y of [0.3, -0.3]) {
+  const slit = new THREE.Mesh(new THREE.TorusGeometry(Math.sqrt(0.44 * 0.44 - y * y) * 0.98, 0.012, 8, 64), ringMat);
+  slit.rotation.x = Math.PI / 2; slit.position.y = y; core.add(slit);
+}
+const capGeo = new THREE.SphereGeometry(0.07, 24, 16);
+for (const y of [0.47, -0.47]) { const cap = new THREE.Mesh(capGeo, ringMat); cap.position.y = y; core.add(cap); }
+const glowMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide,
+  uniforms: { tint: { value: new THREE.Color(PALETTE[player.color]) }, power: { value: 1.0 } },
+  vertexShader: 'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform vec3 tint; uniform float power; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(vN, vV)), 2.5); gl_FragColor = vec4(tint * f * 0.9 * power, f); }',
+});
+visual.add(new THREE.Mesh(new THREE.SphereGeometry(0.62, 48, 32), glowMat));
+const ringGeo = new THREE.TorusGeometry(0.6, 0.018, 8, 80);
+const ringA = new THREE.Mesh(ringGeo, ringMat), ringB = new THREE.Mesh(ringGeo, ringMat);
+ringA.rotation.x = 1.15; ringB.rotation.set(-1.15, 0, Math.PI / 2);
+visual.add(ringA, ringB);
+
+const fieldMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: { tint: { value: new THREE.Color(PALETTE[player.color]) }, time: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: `varying vec2 vUv; uniform vec3 tint; uniform float time;
+    void main(){ vec2 p = vUv*2.0-1.0; float d = length(p);
+      float ring = (1.0 - smoothstep(0.965, 1.0, d)) * smoothstep(0.91, 0.965, d);
+      float flow = 0.65 + 0.35*sin(atan(p.y,p.x)*5.0 + time*3.6);
+      float fill = (1.0 - smoothstep(0.0, 1.0, d)) * 0.07;
+      gl_FragColor = vec4(tint, ring*0.75*flow + fill); }`,
+});
+const field = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), fieldMat);
+field.rotation.x = -Math.PI / 2; field.position.y = 0.03; scene.add(field);
+
+const M = CFG.magnet;
+const shell = { pieces: [], slots: [], outer: M.coreRadius, attract: M.baseAttract, contact: M.coreRadius + M.shellGap + 0.05 };
+const capacity = s => Math.round(6 * Math.pow(s + 1, 1.6)) + 4;
+const shellOf = i => { let s = 0, f = 0; while (i >= f + capacity(s)) { f += capacity(s); s++; } return s; };
+const gcd = (a, b) => b ? gcd(b, a % b) : a;
+function slot(i) {
+  while (shell.slots.length <= i) {
+    const n = shell.slots.length, s = shellOf(n);
+    let first = 0; for (let q = 0; q < s; q++) first += capacity(q);
+    const cap = capacity(s);
+    let stride = Math.round(cap * 0.618); while (gcd(stride, cap) !== 1) stride++;
+    const k = ((n - first) * stride) % cap;
+    const y = 1 - 2 * (k + 0.5) / cap, r = Math.sqrt(Math.max(0, 1 - y * y)), th = GOLDEN * k + s * 1.7;
+    const radius = (M.coreRadius + M.shellGap * (s + 1)) * (1 + rand(-M.jitter, M.jitter));
+    shell.slots.push(new THREE.Vector3(Math.cos(th) * r, y * M.flatten, Math.sin(th) * r).multiplyScalar(radius));
+  }
+  return shell.slots[i];
+}
+function refreshSize() {
+  const shells = shell.pieces.length ? shellOf(shell.pieces.length - 1) + 1 : 0;
+  shell.outer = M.coreRadius + M.shellGap * shells;
+  shell.attract = M.baseAttract + M.attractPerShell * shells;
+  shell.contact = M.coreRadius + M.shellGap * (shells + 1) + 0.05;
+  camState.distTarget = CAM_BASE + Math.max(0, shell.outer - 0.55) * 3.2;
+}
+
+const tilt = new Spring(220, 0.42), squash = new Spring(260, 0.35, new THREE.Vector3(1, 1, 1));
+const fieldScale = new Spring(70, 0.6, new THREE.Vector3(3.4, 0, 0));
+let flash = 0, time = 0;
+
+// ---------- collectibles ----------
+const loose = [];
+function makePiece(kind, color, x, z) {
+  const mesh = new THREE.Mesh(GEO[kind], MATS[color]);
+  mesh.castShadow = mesh.receiveShadow = true;
+  const rest = kind === 'bolt' ? 0.2 : kind === 'nut' ? 0.11 : 0.2;
+  const lie = kind === 'bolt' ? Math.PI / 2 - 0.12 : 0;
+  const yaw = rand(0, Math.PI * 2);
+  mesh.rotation.set(0, yaw, lie, 'YXZ');
+  mesh.position.set(x, rest, z);
+  scene.add(mesh);
+  loose.push({ mesh, kind, color, rest, lie, yaw, x, z, vx: 0, vz: 0, y: rest, vy: 0, spin: 0, attract: false, t: 0, swirl: Math.random() < 0.5 ? 1 : -1 });
+}
+function populate() {
+  const { hx, hz } = CFG.arena, centers = [];
+  let tries = 0;
+  while (centers.length < CFG.clusters && tries++ < CFG.clusters * 40) {
+    const c = { x: rand(-hx + 3, hx - 3), z: rand(-hz + 3, hz - 3) };
+    if (Math.hypot(c.x - player.pos.x, c.z - player.pos.z) < 4.5) continue;
+    if (centers.some(o => Math.hypot(o.x - c.x, o.z - c.z) < CFG.clusterSeparation)) continue;
+    centers.push(c);
+  }
+  for (const c of centers) {
+    let col = player.color;
+    if (Math.random() >= CFG.playerColorWeight) { const o = [0, 1, 2, 3].filter(i => i !== player.color); col = o[Math.floor(Math.random() * o.length)]; }
+    const n = 5 + Math.floor(Math.random() * 5), a0 = Math.random() * Math.PI * 2;
+    for (let i = 0; i < n; i++) {
+      const r = Math.sqrt(i) * CFG.clusterSpacing, a = a0 + GOLDEN * i;
+      let id = col;
+      if (i > 0 && Math.random() < CFG.foreignInCluster) id = (col + 1 + Math.floor(Math.random() * 3)) % 4;
+      makePiece(KINDS[Math.floor(Math.random() * 3)], id, c.x + Math.cos(a) * r, c.z + Math.sin(a) * r);
+    }
+  }
+}
+populate();
+
+function absorb(p) {
+  loose.splice(loose.indexOf(p), 1);
+  scene.remove(p.mesh);
+  const m = p.mesh, idx = shell.pieces.length, s = slot(idx);
+  m.position.set(p.x - player.pos.x, p.y - visual.position.y, p.z - player.pos.z);
+  m.scale.setScalar(1.3);
+  shellRoot.add(m);
+  const dir = s.clone().normalize();
+  const q = new THREE.Quaternion();
+  if (p.kind === 'cube') q.setFromEuler(new THREE.Euler(rand(0, 6.28), rand(0, 6.28), rand(0, 6.28)));
+  else {
+    q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand(0, 6.28)));
+    q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(rand(-1, 1), 0, rand(-1, 1)).normalize(), rand(0, 0.22)));
+  }
+  const sp = new Spring(rand(170, 250), 0.55, m.position);
+  sp.velocity.set(p.vx, 0, p.vz).multiplyScalar(0.35);
+  shell.pieces.push({ mesh: m, spring: sp, scale: new Spring(180, 0.4, new THREE.Vector3(1.3, 0, 0)), q, phase: rand(0, 6.28) });
+  squash.velocity.add(new THREE.Vector3(0.6, -1.4, 0.6).multiplyScalar(1.4));
+  refreshSize();
+  combo.add();
+}
+function repel(p) {
+  let dx = p.x - player.pos.x, dz = p.z - player.pos.z; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
+  const k = CFG.wrongPush / Math.hypot(1, 0.55);
+  p.vx = dx * k; p.vz = dz * k; p.vy = 0.55 * k; p.spin = rand(-8, 8); p.attract = false;
+  squash.velocity.add(new THREE.Vector3(-dx * 0.5, 1, -dz * 0.5).multiplyScalar(3.6));
+  flash = 1; combo.reset();
+}
+const combo = {
+  n: 0, last: 0,
+  add() { const now = performance.now(); this.n = now - this.last < 1400 ? this.n + 1 : 1; this.last = now; },
+  reset() { this.n = 0; },
+};
+
+// ---------- input ----------
+const input = { id: null, ox: 0, oy: 0, cx: 0, cy: 0 };
+const hint = document.getElementById('hint');
+if (IS_MOBILE) hint.textContent = 'Ekrana basıp sürükle · kendi rengindeki parçaları topla';
+addEventListener('pointerdown', e => {
+  if (input.id !== null) return;
+  input.id = e.pointerId; input.ox = input.cx = e.clientX; input.oy = input.cy = e.clientY;
+  hint.style.opacity = 0;
+  if (IS_MOBILE && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+      .catch(() => {});
+  }
+});
+addEventListener('pointermove', e => { if (e.pointerId === input.id) { input.cx = e.clientX; input.cy = e.clientY; } });
+const release = e => { if (e.pointerId === input.id) input.id = null; };
+const stickBase = document.getElementById('stickBase'), stickKnob = document.getElementById('stickKnob');
+function drawStick() {
+  const on = input.id !== null && IS_MOBILE;
+  stickBase.style.opacity = stickKnob.style.opacity = on ? 1 : 0;
+  if (!on) return;
+  stickBase.style.transform = `translate(${input.ox}px, ${input.oy}px)`;
+  stickKnob.style.transform = `translate(${input.cx}px, ${input.cy}px)`;
+}
+addEventListener('pointerup', release); addEventListener('pointercancel', release);
+
+// Keyboard: W A S D or the arrow keys. Keyed by e.code so it works on any keyboard layout.
+const KEY_DIRS = {
+  KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1],
+  KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
+};
+const keysDown = new Set();
+addEventListener('keydown', e => {
+  if (!(e.code in KEY_DIRS) || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault();
+  keysDown.add(e.code);
+  hint.style.opacity = 0;
+});
+addEventListener('keyup', e => keysDown.delete(e.code));
+addEventListener('blur', () => keysDown.clear());
+function keyboardStick() {
+  let x = 0, y = 0;
+  for (const code of keysDown) { x += KEY_DIRS[code][0]; y += KEY_DIRS[code][1]; }
+  const d = Math.hypot(x, y);
+  return d > 0 ? [x / d, y / d] : [0, 0];
+}
+addEventListener('contextmenu', e => e.preventDefault());
+
+function stick() {
+  if (input.id === null) return keyboardStick();
+  const radius = Math.min(innerWidth, innerHeight) * CFG.player.dragRatio;
+  let dx = input.cx - input.ox, dy = input.cy - input.oy, d = Math.hypot(dx, dy);
+  if (d > radius) { input.ox = input.cx - dx / d * radius; input.oy = input.cy - dy / d * radius; dx = input.cx - input.ox; dy = input.cy - input.oy; d = radius; }
+  if (d < radius * CFG.player.deadZone) return [0, 0];
+  const s = Math.pow(d / radius, CFG.player.exponent);
+  return [dx / d * s, dy / d * s];
+}
+
+// ---------- camera ----------
+const camState = { distTarget: CAM_BASE };
+const camFollow = new Spring(38, 1, new THREE.Vector3(player.pos.x, 0, player.pos.z));
+const camZoom = new Spring(14, 1, new THREE.Vector3(CAM_BASE * viewScale, 0, 0));
+const PITCH = 70 * Math.PI / 180;
+function updateCamera(dt) {
+  const f = camFollow.step(new THREE.Vector3(player.pos.x + player.vel.x * 0.28, 0, player.pos.z + player.vel.z * 0.28), dt);
+  const d = camZoom.step(new THREE.Vector3(camState.distTarget * viewScale, 0, 0), dt).x;
+  camera.position.set(f.x, Math.sin(PITCH) * d, f.z + Math.cos(PITCH) * d);
+  camera.rotation.set(-PITCH, 0, 0);
+  sun.position.set(player.pos.x + 12, 22, player.pos.z + 8); sun.target.position.set(player.pos.x, 0, player.pos.z);
+}
+
+// ---------- simulation ----------
+const R = CFG.pieceRadius, P = CFG.pull, G = 16;
+const tmp = new THREE.Vector3();
+function simulate(dt) {
+  const [sx, sy] = stick(), cp = CFG.player;
+  const tx = sx * cp.maxSpeed, tz = sy * cp.maxSpeed;
+  const sharp = (tx || tz) ? cp.accel : cp.decel, k = 1 - Math.exp(-sharp * dt);
+  const px = player.vel.x, pz = player.vel.z;
+  player.vel.x += (tx - player.vel.x) * k; player.vel.z += (tz - player.vel.z) * k;
+  const kf = 1 - Math.exp(-14 * dt);
+  player.accel.x += ((player.vel.x - px) / dt - player.accel.x) * kf;
+  player.accel.z += ((player.vel.z - pz) / dt - player.accel.z) * kf;
+  player.pos.x += player.vel.x * dt; player.pos.z += player.vel.z * dt;
+  const lx = CFG.arena.hx - 0.9, lz = CFG.arena.hz - 0.9;
+  if (Math.abs(player.pos.x) > lx) { player.pos.x = Math.sign(player.pos.x) * lx; player.vel.x = 0; }
+  if (Math.abs(player.pos.z) > lz) { player.pos.z = Math.sign(player.pos.z) * lz; player.vel.z = 0; }
+
+  for (let i = loose.length - 1; i >= 0; i--) {
+    const p = loose[i];
+    const dx = player.pos.x - p.x, dz = player.pos.z - p.z, d = Math.hypot(dx, dz);
+    if (p.color === player.color && !p.attract && d < shell.attract) { p.attract = true; p.t = 0; p.vy = P.hop; }
+    if (p.attract) {
+      p.t += dt;
+      if (p.t > P.anticipation && d > 0.001) {
+        const prox = Math.min(1, Math.max(0, 1 - d / shell.attract));
+        const a = P.accel * (P.base + P.gain * Math.pow(prox, P.exponent));
+        const nx = dx / d, nz = dz / d;
+        p.vx += (nx - nz * p.swirl * P.swirl) * a * dt;
+        p.vz += (nz + nx * p.swirl * P.swirl) * a * dt;
+        const sp = Math.hypot(p.vx, p.vz); if (sp > P.maxSpeed) { p.vx *= P.maxSpeed / sp; p.vz *= P.maxSpeed / sp; }
+      }
+      const hover = 0.5;
+      p.vy += (p.y < hover ? G * 0.35 : -G * 0.35) * dt; p.vy *= Math.exp(-1.2 * dt);
+    } else {
+      p.vy -= G * dt;
+      const damp = Math.exp(-(p.y <= p.rest + 0.001 ? 2.2 : 0.3) * dt); p.vx *= damp; p.vz *= damp;
+    }
+    p.x += p.vx * dt; p.z += p.vz * dt; p.y += p.vy * dt;
+    if (!p.attract && p.y < p.rest) { p.y = p.rest; p.vy = p.vy < -1 ? -p.vy * 0.18 : 0; }
+    if (p.y < p.rest) { p.y = p.rest; if (p.vy < 0) p.vy = 0; }
+    const wx = CFG.arena.hx - 0.4 - R, wz = CFG.arena.hz - 0.4 - R;
+    if (Math.abs(p.x) > wx) { p.x = Math.sign(p.x) * wx; p.vx *= -0.4; }
+    if (Math.abs(p.z) > wz) { p.z = Math.sign(p.z) * wz; p.vz *= -0.4; }
+    p.spin *= Math.exp(-2 * dt); p.yaw += (p.spin + p.vx * 0.2) * dt;
+    p.mesh.rotation.set(p.attract ? Math.sin(p.t * 9) * 0.25 : 0, p.yaw, p.lie * (p.attract ? Math.max(0, 1 - p.t * 3) : 1), 'YXZ');
+    if (d < shell.contact) { p.color === player.color ? absorb(p) : repel(p); }
+  }
+  for (let i = 0; i < loose.length; i++) {
+    const a = loose[i];
+    for (let j = i + 1; j < loose.length; j++) {
+      const b = loose[j], dx = b.x - a.x; if (dx > 2 * R || dx < -2 * R) continue;
+      const dz = b.z - a.z, d2 = dx * dx + dz * dz;
+      if (d2 >= 4 * R * R || d2 < 1e-8 || Math.abs(a.y - b.y) > 0.5) continue;
+      const d = Math.sqrt(d2), nx = dx / d, nz = dz / d, o = (2 * R - d) * 0.5;
+      a.x -= nx * o; a.z -= nz * o; b.x += nx * o; b.z += nz * o;
+      const rv = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+      if (rv < 0) { const j2 = -rv * 0.6; a.vx -= nx * j2; a.vz -= nz * j2; b.vx += nx * j2; b.vz += nz * j2; }
+    }
+  }
+  for (const p of loose) p.mesh.position.set(p.x, p.y, p.z);
+
+  time += dt;
+  magnetRoot.position.set(player.pos.x, 0, player.pos.z);
+  tilt.step(tmp.set(player.accel.z * cp.tiltAccel + player.vel.z * cp.tiltSpeed, 0, -player.accel.x * cp.tiltAccel - player.vel.x * cp.tiltSpeed).clampLength(0, cp.maxTilt), dt);
+  visual.rotation.set(tilt.value.x, 0, tilt.value.z);
+  visual.scale.copy(squash.step(new THREE.Vector3(1, 1, 1), dt));
+  core.rotation.y += dt * 0.6; core.rotation.x = Math.sin(time * 0.7) * 0.15; ringA.rotation.y += dt * 1.1; ringB.rotation.y -= dt * 0.8;
+  flash = Math.max(0, flash - dt * 3);
+  ringMat.emissiveIntensity = 2.6 + flash * 5 + 0.3 * Math.sin(time * 2.4);
+
+  const lagX = -player.accel.x * M.lag, lagZ = -player.accel.z * M.lag;
+  for (let i = 0; i < shell.pieces.length; i++) {
+    const sp = shell.pieces[i], s = slot(i), reach = s.length() / Math.max(shell.outer, 0.01), r2 = reach * reach;
+    tmp.set(s.x + lagX * r2 + Math.sin(time * 1.7 + sp.phase) * 0.012, s.y + Math.cos(time * 1.3 + sp.phase * 1.7) * 0.012, s.z + lagZ * r2 + Math.sin(time * 1.1 + sp.phase * 0.6) * 0.012);
+    sp.mesh.position.copy(sp.spring.step(tmp, dt));
+    sp.mesh.quaternion.slerp(sp.q, 1 - Math.exp(-11 * dt));
+    sp.mesh.scale.setScalar(sp.scale.step(tmp.set(0.9, 0, 0), dt).x);
+  }
+  const pulse = 1 + 0.025 * Math.sin(time * 3.1) + 0.012 * Math.sin(time * 1.3);
+  const fs = fieldScale.step(tmp.set(shell.attract, 0, 0), dt).x * pulse;
+  field.position.set(player.pos.x, 0.03, player.pos.z); field.scale.set(fs, fs, 1);
+  fieldMat.uniforms.time.value = time;
+  grade.uniforms.time.value = time % 10;
+  glowMat.uniforms.power.value = 1 + flash * 2.5 + 0.12 * Math.sin(time * 2.4);
+}
+
+// ---------- loop ----------
+const hud = document.getElementById('hud');
+const FRAME_MS = 1000 / QUALITY.targetFps;
+let last = performance.now(), hudTimer = 0, frames = 0, fps = QUALITY.targetFps, slowWindows = 0;
+function adaptResolution() {
+  slowWindows = fps < QUALITY.targetFps * 0.85 ? slowWindows + 1 : 0;
+  if (slowWindows < 3 || pixelRatio <= QUALITY.minPixelRatio) return;
+  slowWindows = 0;
+  pixelRatio = Math.max(QUALITY.minPixelRatio, pixelRatio - 0.25);
+  renderer.setPixelRatio(pixelRatio); composer.setPixelRatio(pixelRatio); resize();
+}
+// ---------- GPU context loss ----------
+// If the GPU/driver resets, every texture and render target is gone and three.js cannot
+// rebuild them (PMREM env map, composer targets...), so the canvas stays black forever.
+// Pause, tell the player, and reload once the browser hands the context back.
+let contextLost = false;
+const errBox = document.getElementById('err');
+renderer.domElement.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  contextLost = true;
+  errBox.textContent = 'Grafik kartı sıfırlandı. Oyun yeniden yükleniyor…';
+  errBox.style.display = 'flex';
+  setTimeout(() => location.reload(), 4000);
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (contextLost) return;
+  const elapsed = now - last;
+  if (elapsed < FRAME_MS - 1.5) return;
+  last = elapsed >= FRAME_MS && elapsed < FRAME_MS * 2 ? now - (elapsed - FRAME_MS) : now;
+  const dt = Math.min(elapsed / 1000, 0.05);
+  {
+    simulate(dt); updateCamera(dt); drawStick(); composer.render();
+    frames++; hudTimer += elapsed / 1000;
+    if (hudTimer > 0.5) {
+      fps = Math.round(frames / hudTimer); frames = 0; hudTimer = 0;
+      adaptResolution();
+      const comboText = combo.n > 1 && performance.now() - combo.last < 1400 ? ` &nbsp; Kombo x${combo.n}` : '';
+      hud.innerHTML = `${NAMES[player.color]} mıknatıs &nbsp; Parça: ${shell.pieces.length} &nbsp; Çap: ${shell.outer.toFixed(2)}${comboText} &nbsp; <span style="opacity:.55">${fps} FPS</span>`;
+    }
+  }
+}
+requestAnimationFrame(frame);
+document.addEventListener('visibilitychange', () => { last = performance.now(); input.id = null; keysDown.clear(); });
+addEventListener('error', () => { errBox.style.display = 'flex'; });
+window.__magnet = { player, loose, shell, absorb };
+</script>
+<script>
+// A failed module import never reaches the module's own error handler, so check from outside.
+setTimeout(() => { if (!window.__magnet) document.getElementById('err').style.display = 'flex'; }, 12000);
+</script>
+</body>
+</html>
