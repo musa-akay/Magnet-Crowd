@@ -8,6 +8,22 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #ede6d9; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
   canvas { display: block; touch-action: none; }
   #hud { position: fixed; left: max(16px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); font: 600 clamp(13px, 2.2vmin, 20px)/1.3 system-ui, sans-serif; color: #33353f; pointer-events: none; text-shadow: 0 1px 0 rgba(255,255,255,.6); }
+  #timer { position: fixed; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); font: 800 clamp(26px, 5vmin, 44px)/1 system-ui, sans-serif; color: #33353f; pointer-events: none; text-shadow: 0 2px 0 rgba(255,255,255,.7); font-variant-numeric: tabular-nums; text-align: center; }
+  #timer small { display: block; font: 700 clamp(12px, 2vmin, 16px)/1.4 system-ui, sans-serif; opacity: .7; }
+  #timer.low { color: #FF2E4D; animation: pulse .5s ease-in-out infinite alternate; }
+  @keyframes pulse { to { transform: translateX(-50%) scale(1.12); } }
+  #goal { position: fixed; right: max(16px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); width: clamp(140px, 24vmin, 240px); font: 700 clamp(13px, 2.2vmin, 18px)/1.3 system-ui, sans-serif; color: #33353f; pointer-events: none; text-align: right; }
+  #goalBar { height: 10px; margin-top: 6px; border-radius: 6px; background: rgba(51,53,63,.15); overflow: hidden; }
+  #goalFill { height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, #FF2E4D, #FFC300, #00D98B, #1F6BFF); transition: width .25s; }
+  #panel { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(237,230,217,.55); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+  #panel.hide { display: none; }
+  #card { min-width: min(360px, 86vw); padding: 28px 32px; border-radius: 22px; background: rgba(255,255,255,.92); box-shadow: 0 18px 50px rgba(51,53,63,.22); text-align: center; font: 500 17px/1.5 system-ui, sans-serif; color: #33353f; }
+  #card h1 { margin: 0 0 6px; font-size: clamp(28px, 5vmin, 40px); }
+  #card p { margin: 6px 0; }
+  #card .big { font-size: 22px; font-weight: 800; }
+  #card button { margin-top: 18px; padding: 14px 34px; border: 0; border-radius: 999px; font: 800 18px system-ui, sans-serif; color: #fff; background: #1F6BFF; cursor: pointer; box-shadow: 0 6px 0 #1550c4; }
+  #card button:active { transform: translateY(4px); box-shadow: 0 2px 0 #1550c4; }
+  #card .key { opacity: .55; font-size: 13px; margin-top: 10px; }
   #hint { position: fixed; left: 0; right: 0; bottom: max(24px, env(safe-area-inset-bottom)); text-align: center; font: 500 clamp(14px, 2.4vmin, 18px) system-ui, sans-serif; color: #33353f; opacity: .75; pointer-events: none; transition: opacity .6s; }
   #err { position: fixed; inset: 0; display: none; background: #ede6d9; align-items: center; justify-content: center; padding: 24px; text-align: center; font: 18px system-ui, sans-serif; color: #33353f; }
   .stick { position: fixed; left: 0; top: 0; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .15s; }
@@ -23,9 +39,12 @@
 </head>
 <body>
 <div id="hud"></div>
+<div id="timer"></div>
+<div id="goal"><span id="goalText"></span><div id="goalBar"><div id="goalFill"></div></div></div>
 <div id="stickBase" class="stick"></div>
 <div id="stickKnob" class="stick"></div>
-<div id="hint">W A S D / ok tuşlarına basılıyken mıknatıs açık &middot; parçaları topla, aynı renkteki kutuya götür</div>
+<div id="hint">W A S D / ok tuşlarıyla sür &middot; parçaları topla, aynı renkteki kutuya götür</div>
+<div id="panel"><div id="card"><div id="cardBody"></div><button id="cardBtn">Başla</button><div class="key">veya Enter</div></div></div>
 <div id="err">Three.js yüklenemedi. İnternet bağlantınızı kontrol edip sayfayı yenileyin.</div>
 <script type="module">
 import * as THREE from 'three';
@@ -371,7 +390,7 @@ function makePiece(kind, color, x, z) {
 function populate() {
   const { hx, hz } = CFG.arena, centers = [];
   let tries = 0;
-  while (centers.length < CFG.clusters && tries++ < CFG.clusters * 40) {
+  while (centers.length < game.clusters && tries++ < game.clusters * 60) {
     const c = { x: rand(-hx + 3, hx - 3), z: rand(-hz + 3, hz - 3) };
     if (Math.hypot(c.x - player.pos.x, c.z - player.pos.z) < 4.5) continue;
     if (centers.some(o => Math.hypot(o.x - c.x, o.z - c.z) < CFG.clusterSeparation)) continue;
@@ -390,7 +409,6 @@ function populate() {
     }
   }
 }
-populate();
 
 function absorb(p) {
   loose.splice(loose.indexOf(p), 1);
@@ -465,9 +483,9 @@ const input = { id: null, ox: 0, oy: 0, cx: 0, cy: 0 };
 const hint = document.getElementById('hint');
 if (IS_MOBILE) hint.textContent = 'Ekrana basıp sürükle · parçaları topla, aynı renkteki kutuya götür';
 
-// Magnetism: on only while a movement key (W A S D / arrows) is held, or while dragging on touch.
+// Magnetism: always on while a level is being played.
 const magnet = { level: 0 };
-const magnetOn = () => keysDown.size > 0 || input.id !== null;
+const magnetOn = () => game.state === 'playing';
 
 addEventListener('pointerdown', e => {
   if (input.id !== null) return;
@@ -513,6 +531,7 @@ function keyboardStick() {
 addEventListener('contextmenu', e => e.preventDefault());
 
 function stick() {
+  if (game.state !== 'playing') return [0, 0];
   if (input.id === null) return keyboardStick();
   const radius = Math.min(innerWidth, innerHeight) * CFG.player.dragRatio;
   let dx = input.cx - input.ox, dy = input.cy - input.oy, d = Math.hypot(dx, dy);
@@ -534,6 +553,87 @@ function updateCamera(dt) {
   camera.rotation.set(-PITCH, 0, 0);
   sun.position.set(player.pos.x + 12, 22, player.pos.z + 8); sun.target.position.set(player.pos.x, 0, player.pos.z);
 }
+
+// ---------- levels & timer ----------
+// Each level: fill the bins with `target` pieces before the clock runs out.
+function levelConfig(n) {
+  return {
+    time: Math.max(40, 75 - (n - 1) * 5),
+    target: 15 + (n - 1) * 10,
+    clusters: Math.min(30, 12 + (n - 1) * 3),
+  };
+}
+const game = { state: 'menu', level: 1, timeLeft: 0, target: 0, clusters: 12, best: +localStorage.getItem('magnetBest') || 1 };
+const delivered = () => bins.reduce((a, b) => a + b.count, 0);
+const panel = document.getElementById('panel'), cardBody = document.getElementById('cardBody'), cardBtn = document.getElementById('cardBtn');
+const timerEl = document.getElementById('timer'), goalText = document.getElementById('goalText'), goalFill = document.getElementById('goalFill');
+
+function clearArena() {
+  for (const p of loose) scene.remove(p.mesh);
+  loose.length = 0;
+  for (const sp of shell.pieces) shellRoot.remove(sp.mesh);
+  shell.pieces.length = 0;
+  for (const f of flying) f.mesh.parent && f.mesh.parent.remove(f.mesh);
+  flying.length = 0;
+  for (const b of bins) { for (const m of b.stored) b.group.remove(m); b.stored.length = 0; b.count = 0; b.glow = 0; }
+  player.pos.set(0, 0, 0); player.vel.set(0, 0, 0); player.accel.set(0, 0, 0);
+  combo.reset(); refreshSize();
+}
+function setupLevel(n) {
+  const c = levelConfig(n);
+  game.level = n; game.timeLeft = c.time; game.target = c.target; game.clusters = c.clusters;
+  clearArena(); populate();
+}
+function showPanel(html, btn) { cardBody.innerHTML = html; cardBtn.textContent = btn; panel.classList.remove('hide'); }
+function showLevelIntro() {
+  game.state = 'menu';
+  const c = levelConfig(game.level);
+  showPanel(`<h1>Seviye ${game.level}</h1><p class="big">${c.target} parça · ${c.time} saniye</p>
+    <p>Parçaları mıknatısla topla, aynı renkteki kutuya götür.</p>
+    <p style="opacity:.7">W A S D / ok tuşları ile sür · En fazla ${M.capacity} parça taşıyabilirsin</p>`, 'Başla');
+}
+function startLevel() {
+  panel.classList.add('hide'); hint.style.opacity = 0;
+  game.state = 'playing';
+}
+function endLevel(won) {
+  game.state = won ? 'won' : 'lost';
+  keysDown.clear(); input.id = null;
+  if (won) {
+    const secs = Math.ceil(game.timeLeft);
+    if (game.level + 1 > game.best) { game.best = game.level + 1; localStorage.setItem('magnetBest', game.best); }
+    showPanel(`<h1>Seviye ${game.level} tamam!</h1><p class="big">${delivered()} parça · ${secs} sn kaldı</p><p>Sıradaki: Seviye ${game.level + 1}</p>`, 'Devam');
+  } else {
+    showPanel(`<h1>Süre doldu</h1><p class="big">${delivered()} / ${game.target} parça</p><p>Seviye ${game.level} tekrar denenecek.</p>`, 'Tekrar dene');
+  }
+}
+function onCardButton() {
+  if (game.state === 'menu') startLevel();
+  else if (game.state === 'won') { setupLevel(game.level + 1); showLevelIntro(); }
+  else if (game.state === 'lost') { setupLevel(game.level); showLevelIntro(); }
+}
+cardBtn.addEventListener('pointerdown', e => e.stopPropagation());
+cardBtn.addEventListener('click', onCardButton);
+addEventListener('keydown', e => {
+  if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') && game.state !== 'playing') { e.preventDefault(); onCardButton(); }
+});
+function updateGame(dt) {
+  if (game.state !== 'playing') return;
+  game.timeLeft = Math.max(0, game.timeLeft - dt);
+  if (delivered() >= game.target) endLevel(true);
+  else if (game.timeLeft <= 0 && flying.length === 0) endLevel(false);
+}
+function drawGameHud() {
+  const t = Math.ceil(game.timeLeft), mm = Math.floor(t / 60), ss = String(t % 60).padStart(2, '0');
+  timerEl.innerHTML = `${mm}:${ss}<small>Seviye ${game.level}</small>`;
+  timerEl.classList.toggle('low', game.state === 'playing' && game.timeLeft <= 10);
+  const d = delivered();
+  goalText.textContent = `Hedef: ${Math.min(d, game.target)} / ${game.target}`;
+  goalFill.style.width = `${Math.min(100, d / game.target * 100)}%`;
+}
+game.level = Math.max(1, game.best);
+setupLevel(game.level);
+showLevelIntro();
 
 // ---------- simulation ----------
 const R = CFG.pieceRadius, P = CFG.pull, G = 16;
@@ -676,7 +776,7 @@ function frame(now) {
   last = elapsed >= FRAME_MS && elapsed < FRAME_MS * 2 ? now - (elapsed - FRAME_MS) : now;
   const dt = Math.min(elapsed / 1000, 0.05);
   {
-    simulate(dt); updateCamera(dt); drawStick(); composer.render();
+    simulate(dt); updateGame(dt); updateCamera(dt); drawStick(); drawGameHud(); composer.render();
     frames++; hudTimer += elapsed / 1000;
     if (hudTimer > 0.5) {
       fps = Math.round(frames / hudTimer); frames = 0; hudTimer = 0;
@@ -684,14 +784,14 @@ function frame(now) {
       const comboText = combo.n > 1 && performance.now() - combo.last < 1400 ? ` &nbsp; Kombo x${combo.n}` : '';
       const binText = bins.map(b => `<span style="color:#${PALETTE[b.color].toString(16).padStart(6, '0')}">&#9632;</span> ${b.count}`).join(' &nbsp;');
       const n = shell.pieces.length, isFull = n >= M.capacity;
-      hud.innerHTML = `Taşınan: <span style="${isFull ? 'color:#FF2E4D' : ''}">${n}/${M.capacity}${isFull ? ' DOLU – kutuya götür' : ''}</span> &nbsp; Kutular: ${binText} &nbsp; Toplam: ${bins.reduce((a, b) => a + b.count, 0)}${comboText} &nbsp; <span style="opacity:.55">${fps} FPS</span>`;
+      hud.innerHTML = `Taşınan: <span style="${isFull ? 'color:#FF2E4D' : ''}">${n}/${M.capacity}${isFull ? ' DOLU – kutuya götür' : ''}</span> &nbsp; Kutular: ${binText}${comboText} &nbsp; <span style="opacity:.55">${fps} FPS</span>`;
     }
   }
 }
 requestAnimationFrame(frame);
 document.addEventListener('visibilitychange', () => { last = performance.now(); input.id = null; keysDown.clear(); });
 addEventListener('error', () => { errBox.style.display = 'flex'; });
-window.__magnet = { player, loose, shell, absorb, magnet, bins, flying };
+window.__magnet = { player, loose, shell, absorb, magnet, bins, flying, game, setupLevel, startLevel };
 </script>
 <script>
 // A failed module import never reaches the module's own error handler, so check from outside.
