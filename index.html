@@ -37,11 +37,15 @@
     background: linear-gradient(#f6f3ea, #dfdacb); color: var(--ink); box-shadow: 0 4px 0 var(--ink); }
   .sq.dk { background: linear-gradient(#3d3f47, #26282e); color: var(--cream); }
   .sq:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
-  .scr { position: fixed; inset: 0; display: none; justify-content: center; background: var(--paper); background-image: radial-gradient(rgba(28,29,33,.11) 1px, transparent 1.3px); background-size: 14px 14px; overflow: hidden; z-index: 5; }
-  .scr.on { display: flex; }
+  .scr { position: fixed; inset: 0; display: none; justify-content: center; background: var(--paper); background-image: radial-gradient(rgba(28,29,33,.11) 1px, transparent 1.3px); background-size: 14px 14px; overflow-x: hidden; overflow-y: auto; touch-action: pan-y; z-index: 5; }
+  .scr.on { display: flex; align-items: flex-start; }
+  #scrPause.on { align-items: center; }
   .scr.night { background: var(--panel); }
-  .col { position: relative; width: min(430px, 100%); height: 100%; display: flex; flex-direction: column; padding: max(24px, env(safe-area-inset-top)) 26px max(40px, env(safe-area-inset-bottom)); }
+  .col { position: relative; width: min(430px, 100%); min-height: 100%; flex: none; display: flex; flex-direction: column; padding: max(24px, env(safe-area-inset-top)) 26px max(40px, env(safe-area-inset-bottom)); }
   .grow { flex: 1; min-height: 8px; }
+  #scrLevels, #scrPause { overflow-y: hidden; }
+  #scrLevels .col { height: 100%; min-height: 0; }
+  @media (max-height: 760px) { .title { margin-top: 6px; } .art { min-height: 60px; } .art svg { max-height: 160px; } #introMap { min-height: 100px; flex: none; height: 190px; } .big-name { font-size: clamp(44px, 14vw, 72px); } }
   .row { display: flex; align-items: center; }
   .seg { display: flex; gap: 3px; width: 100%; }
   .seg span { flex: 1; height: 10px; border-radius: 2px; background: #3b3d45; }
@@ -89,6 +93,20 @@
   @keyframes stamp { from { transform: rotate(-7deg) scale(2.2); opacity: 0; } to { transform: rotate(-7deg) scale(1); opacity: 1; } }
   .bars { margin-top: 10px; display: flex; height: 34px; overflow: hidden; flex: none; }
   .bars span { height: 100%; background: var(--ink); flex: none; }
+  /* stars */
+  .stars { display: inline-flex; gap: 2px; font: 900 16px/1 var(--cond); letter-spacing: 0; }
+  .stars .off { opacity: .22; }
+  .lvl .stars { font-size: 15px; margin-right: 2px; }
+  .lvl.cur .stars { color: var(--yel); }
+  .goals { display: flex; gap: 8px; margin-top: 12px; }
+  .goals > div { flex: 1; padding: 6px 8px; text-align: center; font: 700 14px var(--mono); }
+  .goals .stars { font-size: 15px; display: flex; justify-content: center; margin-bottom: 2px; color: var(--yel); }
+  .won-stars { align-self: center; display: flex; gap: 10px; margin-top: 12px; font: 900 54px/1 var(--cond); }
+  .won-stars span { color: #d9d3c2; -webkit-text-stroke: 2px var(--ink); }
+  .won-stars span.on { color: var(--yel); animation: starIn .4s cubic-bezier(.2,1.6,.4,1) both; }
+  @keyframes starIn { from { transform: scale(2.4) rotate(-20deg); opacity: 0; } to { transform: none; opacity: 1; } }
+  #hTimer .goal { display: block; font: 700 12px var(--mono); letter-spacing: .04em; color: var(--yel); margin-top: 1px; }
+  #hTimer .goal.gone { color: var(--mute); }
   /* lost */
   .lost-t { font: 900 clamp(84px, 29vw, 118px)/.82 var(--cond); letter-spacing: -1px; color: var(--cream); margin-top: 22px; }
   .zero { font: 700 84px/1 var(--mono); color: #ff6b7e; text-shadow: 0 0 18px rgba(255,46,77,.55); }
@@ -100,6 +118,9 @@
   #hudBar.on { display: flex; }
   #hudBar .in { position: relative; width: min(520px, var(--stage-w, 100%), 100%); padding: max(12px, env(safe-area-inset-top)) 14px 0; display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 10px; }
   #hudBar button { pointer-events: auto; margin-top: 6px; }
+  #hudBar .lft { display: flex; gap: 8px; align-items: flex-start; }
+  .snd .off, .snd.muted .on { display: none; }
+  .snd.muted .off { display: inline; }
   #hTimer { width: 136px; text-align: center; padding: 6px 0; }
   #hTimer b { display: block; font: 700 34px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
   #hTimer.low b { color: #ff6b7e; animation: pulse .5s ease-in-out infinite alternate; }
@@ -134,20 +155,21 @@
 <body>
 <div id="rotate" class="ui"><svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>TELEFONU DİK TUT</div>
 <div id="hudBar" class="ui"><div class="in">
-  <button id="btnPause" class="sq dk" aria-label="Duraklat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg></button>
+  <div class="lft"><button id="btnPause" class="sq dk" aria-label="Duraklat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg></button><button id="btnSoundHud" class="sq dk snd" aria-label="Ses aç/kapat"><svg class="on" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg><svg class="off" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg></button></div>
   <div id="hTimer" class="dark"><b>0:00</b><span class="lbl" style="color:var(--mute)" id="hLevel">BÖLÜM 1/10</span></div>
-  <div id="hVida" class="dark"><div class="row"><b id="hVidaN">0/0</b><span class="lbl" style="color:var(--mute)">VİDA</span></div><div class="seg" id="hSeg" style="margin-top:6px"></div></div>
+  <div id="hVida" class="dark"><div class="row"><b id="hVidaN">0/0</b><span class="lbl" style="color:var(--mute)">PARÇA</span></div><div class="seg" id="hSeg" style="margin-top:6px"></div></div>
   <div id="hPill" class="dark"></div>
   <div id="hCarry"></div>
 </div></div>
 <div id="stickBase" class="stick"></div>
 <div id="stickKnob" class="stick"></div>
-<div id="hint">W A S D / OK TUŞLARIYLA SÜR &middot; ESC: DURAKLAT</div>
+<div id="hint">W A S D / OK TUŞLARIYLA SÜR &middot; ESC: DURAKLAT &middot; M: SES &middot; B: MÜZİK</div>
 
 <div id="scrMenu" class="scr ui on"><div class="haz"></div><div class="col">
   <div class="row" style="justify-content:space-between"><span class="lbl">MC-01 · MIKNATIS BİRİMİ</span><span class="row" style="gap:8px"><span class="lbl" id="menuState">YÜKLENİYOR</span><span class="dot" id="menuLed" style="--c:#FFC300;--d:#b38900;width:10px;height:10px"></span></span></div>
   <div class="title">MAGNET</div><div class="title out">CROWD</div>
   <div class="lbl" style="color:var(--ink);font-size:13px;margin-top:14px">DOĞRU RENGİ TOPLA ▸ KUTUSUNA TAŞI</div>
+  <div class="tip" style="margin-top:8px">Sen bir geri dönüşüm tesisinin mıknatıs vinç operatörüsün. Karışık metal parçaları renkli konteynerlere ayır, sevkiyat süresi dolmadan kamyonları yola çıkar.</div>
   <div class="art"><svg viewBox="0 0 390 300" aria-hidden="true">
     <g fill="none" stroke="#1c1d21" stroke-width="1.6" opacity=".45" stroke-dasharray="6 5">
       <ellipse cx="195" cy="150" rx="105" ry="44"/><ellipse cx="195" cy="150" rx="150" ry="78"/><ellipse cx="195" cy="150" rx="188" ry="116"/>
@@ -165,8 +187,9 @@
     <text x="195" y="208" text-anchor="middle" font-size="12" font-weight="600" letter-spacing=".9" fill="#55524a" font-family="IBM Plex Mono, monospace">KUZEY ▸ GÜNEY</text>
   </svg></div>
   <div class="dark row" style="gap:10px;height:38px;padding:0 12px"><span class="dot" id="lastDot" style="--c:#FF2E4D;--d:#b3152f;--ring:var(--panel);width:10px;height:10px"></span><span class="lbl" style="color:var(--mute)">SON KAYIT</span><span class="lbl" style="color:var(--cream);font-size:13px" id="lastText">—</span></div>
+  <div class="dark row" style="gap:10px;height:38px;padding:0 12px;margin-top:8px"><span class="lbl" style="color:var(--mute)">RÜTBE</span><span class="lbl" style="color:var(--yel);font-size:13px" id="menuRank">—</span><span class="lbl" style="color:var(--cream);margin-left:auto" id="menuStars">★ 0/30</span></div>
   <button id="btnPlay" class="btn yel big" style="margin-top:14px" disabled><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l12-7z" fill="currentColor"/></svg>OYNA</button>
-  <button id="btnLevels" class="btn" style="margin-top:14px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>BÖLÜMLER</button>
+  <div class="row" style="gap:12px;margin-top:14px"><button id="btnLevels" class="btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>BÖLÜMLER</button><button id="btnSoundMenu" class="btn snd" style="width:64px;flex:none" aria-label="Ses aç/kapat"><svg class="on" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg><svg class="off" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg></button></div>
 </div></div>
 
 <div id="scrLevels" class="scr ui"><div class="haz"></div><div class="col">
@@ -177,25 +200,32 @@
 <div id="scrIntro" class="scr ui"><div class="haz"></div><div class="col">
   <div class="row" style="justify-content:space-between;gap:10px"><span class="lbl" id="inNo">GÖREV 01 / 10</span><span class="lbl" id="inPat"></span></div>
   <div class="big-name" id="inName"></div>
+  <div class="tip" id="inBrief" style="margin-top:6px"></div>
   <div id="introMap"><canvas id="inCanvas" width="300" height="300"></canvas></div>
   <div id="inWaves"></div>
   <div class="tip" id="inTip"></div>
-  <div class="stats"><div class="dark"><span class="lbl" style="color:var(--mute)">SÜRE</span><b id="inTime"></b></div><div class="dark"><span class="lbl" style="color:var(--mute)">VİDA</span><b id="inCount"></b></div></div>
+  <div class="goals" id="inGoals"></div>
+  <div class="stats"><div class="dark"><span class="lbl" style="color:var(--mute)">SÜRE</span><b id="inTime"></b></div><div class="dark"><span class="lbl" style="color:var(--mute)">PARÇA</span><b id="inCount"></b></div></div>
   <button id="btnStart" class="btn yel"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l12-7z" fill="currentColor"/></svg>BAŞLA</button>
 </div></div>
 
 <div id="scrWon" class="scr ui"><div class="haz"></div><div class="col" style="padding-bottom:max(36px, env(safe-area-inset-bottom))">
   <div class="bulb"></div>
   <div class="receipt"><div>
-    <span class="lbl" style="color:var(--ink)">MAGNET CROWD · TEST RAPORU</span>
+    <span class="lbl" style="color:var(--ink)">GERİ DÖNÜŞÜM TESİSİ · SEVKİYAT RAPORU</span>
     <div style="margin:10px 0 12px;border-top:2px dashed rgba(28,29,33,.4)"></div>
     <div style="font:900 40px/.95 var(--cond);letter-spacing:.5px" id="wTitle"></div>
     <div style="margin-top:12px">
-      <div class="rline"><span>TOPLANAN VİDA</span><i></i><span id="wVida"></span></div>
+      <div class="rline"><span>TOPLANAN PARÇA</span><i></i><span id="wVida"></span></div>
+      <div class="rline"><span>BİTİRME SÜRESİ</span><i></i><span id="wElapsed"></span></div>
+      <div class="rline"><span>EN İYİ SÜRE</span><i></i><span id="wBest"></span></div>
       <div class="rline"><span>KALAN SÜRE</span><i></i><span id="wTime"></span></div>
       <div class="rline"><span>DOLU KUTU</span><i></i><span id="wBins"></span></div>
+      <div class="rline"><span>RÜTBE</span><i></i><span id="wRank"></span></div>
     </div>
     <div style="margin-top:10px;display:flex;gap:6px" id="wDots"></div>
+    <div class="won-stars" id="wStars"></div>
+    <div class="lbl" style="text-align:center;margin-top:6px" id="wGoal"></div>
     <div class="stamp" id="wStamp">GEÇTİ</div>
     <div class="grow"></div>
     <div class="lbl" id="wNext"></div>
@@ -207,11 +237,11 @@
 </div></div>
 
 <div id="scrLost" class="scr ui night"><div class="haz"></div><div class="haz bot"></div><div class="col" style="--sh:#050607">
-  <div class="row" style="justify-content:space-between;margin-top:6px"><span class="lbl" style="color:var(--yel)">HATA · ZAMAN AŞIMI</span><span class="row" style="gap:8px"><span class="lbl" style="color:var(--mute)">DURDU</span><span class="dot" style="--c:#FF2E4D;--d:#b3152f;--ring:var(--panel);width:10px;height:10px"></span></span></div>
+  <div class="row" style="justify-content:space-between;margin-top:6px"><span class="lbl" style="color:var(--yel)">SEVKİYAT GECİKTİ</span><span class="row" style="gap:8px"><span class="lbl" style="color:var(--mute)">DURDU</span><span class="dot" style="--c:#FF2E4D;--d:#b3152f;--ring:var(--panel);width:10px;height:10px"></span></span></div>
   <div class="lost-t">SÜRE<br>DOLDU</div>
   <div class="row" style="align-items:baseline;gap:14px;margin-top:28px"><span class="zero">0:00</span><span class="lbl" style="color:var(--mute)">KALAN SÜRE</span></div>
   <div class="grow"></div>
-  <div class="row" style="justify-content:space-between;align-items:baseline;margin-bottom:10px"><span style="font:700 26px var(--mono);color:var(--cream)" id="lVida"></span><span class="lbl" style="color:var(--mute)">VİDA TESLİM</span></div>
+  <div class="row" style="justify-content:space-between;align-items:baseline;margin-bottom:10px"><span style="font:700 26px var(--mono);color:var(--cream)" id="lVida"></span><span class="lbl" style="color:var(--mute)">PARÇA TESLİM</span></div>
   <div class="seg" id="lSeg"></div>
   <div style="margin-top:16px;font:500 13px var(--mono);color:#c9c5b8" id="lText"></div>
   <div class="grow"></div>
@@ -224,12 +254,15 @@
   <div style="font:900 56px/.9 var(--cond);letter-spacing:-.5px">MOLA</div>
   <button id="btnResume" class="btn yel"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l12-7z" fill="currentColor"/></svg>DEVAM</button>
   <button id="btnRestart" class="btn" style="height:48px;font-size:20px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4v4.5H9"/></svg>YENİDEN BAŞLA</button>
+  <button id="btnSoundPause" class="btn snd" style="height:48px;font-size:20px"><svg class="on" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg><svg class="off" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg><span id="sndPauseT">SES AÇIK</span></button>
+  <button id="btnMusicPause" class="btn" style="height:48px;font-size:20px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3" fill="currentColor"/><circle cx="17" cy="16" r="3" fill="currentColor"/></svg><span id="musPauseT">MÜZİK AÇIK</span></button>
   <button id="btnPauseMenu" class="btn" style="height:48px;font-size:20px">ANA MENÜ</button>
 </div></div>
 <div id="toast"></div>
 <div id="err">Three.js yüklenemedi. İnternet bağlantınızı kontrol edip sayfayı yenileyin.</div>
 <script src="js/levelData.js"></script>
 <script src="js/poolPatterns.js"></script>
+<script src="js/audio.js"></script>
 <script type="module">
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -244,6 +277,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
 // the page still works when opened from disk.
 const { LEVELS } = window.MagnetLevelData;
 const { generatePattern, PILE } = window.MagnetPatterns;
+const SFX = window.MagnetAudio;
 
 const CFG = {
   player: { color: 0, maxSpeed: 14, accel: 13, decel: 9, dragRatio: 0.14, deadZone: 0.05, exponent: 1.15, maxTilt: 0.45, tiltAccel: 0.018, tiltSpeed: 0.012 },
@@ -271,7 +305,9 @@ const GPU_NAME = (() => {
 })();
 const WEAK_GPU = /Intel|UHD|Iris|HD Graphics|Mali|Adreno|PowerVR|SwiftShader|llvmpipe/i.test(GPU_NAME);
 const QUALITY = IS_MOBILE
-  ? { targetFps: 30, pixelRatio: 1.25, minPixelRatio: 0.75, msaa: 2, shadowMap: 1024, physical: false }
+  // Phone screens are 2-3x dense: rendering at 1.25x (and dropping to 0.75x) looked pixelated.
+  // Start at up to 2x and never go below the screen's CSS resolution.
+  ? { targetFps: 30, pixelRatio: 2.0, minPixelRatio: 1.0, msaa: 2, shadowMap: 1024, physical: false }
   : WEAK_GPU
     ? { targetFps: 60, pixelRatio: 1.0, minPixelRatio: 0.85, msaa: 2, shadowMap: 1024, physical: false }
     : { targetFps: 60, pixelRatio: 1.5, minPixelRatio: 1.0, msaa: 4, shadowMap: 2048, physical: true };
@@ -749,6 +785,7 @@ function shatter(b, fx, fz) {
       sx: rand(-8, 8), sy: rand(-8, 8), sz: rand(-8, 8), t: -Math.min(0.25, d * 0.03) });
   }
   b.bricks = [];
+  SFX.shatter();
   squash.velocity.add(new THREE.Vector3(1.2, -2.2, 1.2));
   flash = Math.max(flash, 0.6);
 }
@@ -931,6 +968,7 @@ function absorb(p) {
   squash.velocity.add(new THREE.Vector3(0.6, -1.4, 0.6).multiplyScalar(1.4));
   refreshSize();
   combo.add();
+  SFX.pickup(combo.n);
 }
 // Touching a piece that is not the active colour: it is knocked away and, outside the grace
 // window, the clock loses balance.wrongPenalty seconds.
@@ -943,8 +981,10 @@ function hitWrong(p) {
   if (time - game.lastWrong < CFG.balance.wrongGrace) return;
   game.lastWrong = time; flash = 1; combo.reset();
   if (game.state !== 'playing') return;
-  game.timeLeft = Math.max(0, game.timeLeft - CFG.balance.wrongPenalty);
-  toast(`Yanlış renk! −${CFG.balance.wrongPenalty} sn`, 0xFF2E4D, 900);
+  SFX.wrong();
+  const pen = wrongPenalty();
+  game.timeLeft = Math.max(0, game.timeLeft - pen);
+  toast(`Yanlış renk! −${pen} sn`, 0xFF2E4D, 900);
 }
 const combo = {
   n: 0, last: 0,
@@ -965,7 +1005,7 @@ function deposit(bin) {
       spin: new THREE.Vector3(rand(-9, 9), rand(-9, 9), rand(-9, 9)) });
     k++;
   }
-  if (k) { refreshSize(); squash.velocity.add(new THREE.Vector3(-0.6, 1.2, -0.6)); }
+  if (k) { refreshSize(); squash.velocity.add(new THREE.Vector3(-0.6, 1.2, -0.6)); SFX.whoosh(k); }
 }
 function updateFlying(dt) {
   for (let i = flying.length - 1; i >= 0; i--) {
@@ -981,6 +1021,7 @@ function updateFlying(dt) {
     b.group.attach(f.mesh); b.stored.push(f.mesh);
     if (b.stored.length > BIN.cap) piecePool.release(b.stored.shift());
     b.count++; b.glow = 1;
+    SFX.clink(b.count);
     b.bounce.velocity.add(new THREE.Vector3(0.8, -1.6, 0.8));
   }
   for (const b of bins) {
@@ -1076,12 +1117,27 @@ function updateCamera(dt) {
 const PATTERN_INFO = {
   colorClusters: ['Renk adaları', 'Önce aktif rengin adasını topla, diğer renklere çarpma.'],
   concentricRings: ['Katmanlı halkalar', 'Dıştan içe soy. Bir renk bitince kapısı açılır, çarparak kır.'],
-  pyramidPile: ['Vida tepesi', 'Aktif rengi yığının kenarlarından çek, üsttekiler aşağı dökülür.'],
+  pyramidPile: ['Parça tepesi', 'Aktif rengi yığının kenarlarından çek, üsttekiler aşağı dökülür.'],
   turntableVortex: ['Dönen girdap', 'Havuz dönüyor: akıntıyla birlikte hareket edip aktif rengi ayıkla.'],
 };
 const SAVE_KEY = 'magnetCrowd.level';
 const game = { state: 'menu', index: 0, level: null, waves: [], wave: 0, timeLeft: 0, lastWrong: -99,
   unlocked: Math.min(LEVELS.length - 1, Math.max(0, parseInt(localStorage.getItem(SAVE_KEY), 10) || 0)) };
+// Stars: finishing in time = 1, within starTimes[0] = 2, within starTimes[1] = 3. Penalties are
+// taken off the clock, so they count as time spent. Best stars and time are kept per level.
+const STARS_KEY = 'magnetCrowd.stars';
+const records = (() => { try { return JSON.parse(localStorage.getItem(STARS_KEY)) || {}; } catch { return {}; } })();
+const elapsed = () => game.level.timeLimit - game.timeLeft;
+const starsFor = (L, t) => t <= L.starTimes[1] ? 3 : t <= L.starTimes[0] ? 2 : 1;
+const starHtml = (n, of = 3) => `<span class="stars">${Array.from({ length: of }, (_, i) => `<span${i < n ? '' : ' class="off"'}>★</span>`).join('')}</span>`;
+const wrongPenalty = () => game.level?.wrongPenalty ?? CFG.balance.wrongPenalty;
+function saveRecord(i, stars, t) {
+  const r = records[i] || { stars: 0, best: Infinity };
+  const better = { stars: Math.max(r.stars, stars), best: Math.min(r.best ?? Infinity, t) };
+  records[i] = better;
+  try { localStorage.setItem(STARS_KEY, JSON.stringify(records)); } catch {}
+  return { prev: r, now: better };
+}
 const activeColor = () => game.waves[Math.min(game.wave, game.waves.length - 1)]?.color ?? 0;
 const totalPieces = () => game.waves.reduce((a, w) => a + w.total, 0);
 const totalDelivered = () => game.waves.reduce((a, w) => a + Math.min(w.total, bins[w.color].count), 0);
@@ -1186,14 +1242,21 @@ function segHtml(n) {
   return out;
 }
 
+const RANKS = [[0, 'ÇIRAK'], [6, 'VİNÇ OPERATÖRÜ'], [13, 'KIDEMLİ OPERATÖR'], [21, 'TESİS ŞEFİ'], [28, 'TESİS EFSANESİ']];
+const totalStars = () => LEVELS.reduce((a, _, i) => a + (records[i]?.stars || 0), 0);
+const rankFor = n => RANKS.reduce((r, [min, name]) => n >= min ? name : r, RANKS[0][1]);
+
 function showMenu() {
   game.state = 'menu'; stopInput();
   const L = LEVELS[game.unlocked], c = L.colorWaves[0].color;
   $('lastText').textContent = `BÖLÜM ${pad2(game.unlocked + 1)} · ${upper(L.levelName)}`;
   $('lastDot').style.cssText = `--c:${hexOf(c)};--d:${DARK[c]};--ring:var(--panel);width:10px;height:10px`;
+  $('menuRank').textContent = rankFor(totalStars());
+  $('menuStars').textContent = `★ ${totalStars()}/${LEVELS.length * 3}`;
   $('menuState').textContent = 'HAZIR';
   $('menuLed').style.cssText = '--c:#00D98B;--d:#00935f;width:10px;height:10px';
   $('btnPlay').disabled = false;
+  SFX.music('menu');
   show('scrMenu');
 }
 
@@ -1203,13 +1266,15 @@ function showLevels() {
   $('lvlList').innerHTML = LEVELS.map((L, i) => {
     const st = i < game.unlocked ? 'done' : i === game.unlocked ? 'cur' : 'lock';
     const dots = [...new Set(L.colorWaves.map(w => w.color))].map(c => dotHtml(c)).join('');
+    const rec = records[i], info = rec ? `${starHtml(rec.stars)} · EN İYİ ${fmt(rec.best)}` : `${fmt(L.timeLimit)} · ${levelTotal(i)} PARÇA`;
     const end = st === 'done' ? `<span class="ok">${SVG(ICON.check, 15, 3.2)}</span>`
       : st === 'cur' ? `<span class="ok" style="background:var(--yel);color:var(--ink)">${SVG(ICON.play, 13)}</span>`
       : `<span class="ok" style="background:none;color:var(--ink2)">${SVG(ICON.lock, 16, 2.4)}</span>`;
     return `<button class="lvl ${st === 'done' ? '' : st}" data-i="${i}"${st === 'lock' ? ' disabled' : ''}>
-      <span class="n">${pad2(i + 1)}</span><span class="nm"><b>${upper(L.levelName)}</b><i>${fmt(L.timeLimit)} · ${levelTotal(i)} VİDA</i></span>
+      <span class="n">${pad2(i + 1)}</span><span class="nm"><b>${upper(L.levelName)}</b><i>${info}</i></span>
       <span class="dots">${dots}</span>${end}</button>`;
   }).join('');
+  SFX.music('menu');
   show('scrLevels');
   $('lvlList').querySelector('.cur')?.scrollIntoView({ block: 'nearest' });
 }
@@ -1253,15 +1318,22 @@ function showIntro() {
   const name = upper(L.levelName);
   $('inName').textContent = name;
   $('inName').style.fontSize = name.length > 12 ? 'clamp(44px, 14vw, 64px)' : name.length > 8 ? 'clamp(52px, 18vw, 80px)' : '';
+  $('inBrief').innerHTML = L.brief ? `<b>SİPARİŞ:</b> ${L.brief}` : '';
   $('inWaves').innerHTML = L.colorWaves.map((w, i) => `<div class="wave"><span class="k">${i + 1}</span>${dotHtml(w.color, 'width:14px;height:14px')}
-    <b>${upper(NAMES[w.color])}</b>${w.gate ? `<span class="gate">${SVG(ICON.lock, 12, 2.8)}KAPI</span>` : ''}<span class="cnt">${game.waves[i].total} VİDA</span></div>`).join('');
+    <b>${upper(NAMES[w.color])}</b>${w.gate ? `<span class="gate">${SVG(ICON.lock, 12, 2.8)}KAPI</span>` : ''}<span class="cnt">${game.waves[i].total} PARÇA</span></div>`).join('');
   const extras = [];
   if (L.agitatorSpeed > 0) extras.push('Zemin dönüyor.');
   if (L.pattern?.spokes) extras.push('Taş duvarlara hızla çarparak kır.');
-  extras.push(`Yanlış renge çarpmak −${CFG.balance.wrongPenalty} sn.`);
+  if (L.loadDrag) extras.push('Taşıdıkça yavaşlarsın: sık sık kutuya boşalt.');
+  extras.push(`Yanlış renge çarpmak −${wrongPenalty()} sn.`);
   $('inTip').textContent = `${tip} ${extras.join(' ')}`;
   $('inTime').textContent = fmt(L.timeLimit);
+  const rec = records[game.index];
+  $('inGoals').innerHTML = [[1, L.timeLimit], [2, L.starTimes[0]], [3, L.starTimes[1]]]
+    .map(([n, t]) => `<div class="dark">${starHtml(n)}${fmt(t)}</div>`).join('')
+    + (rec ? `<div class="dark"><span class="lbl" style="color:var(--mute);display:block">EN İYİ</span>${fmt(rec.best)}</div>` : '');
   $('inCount').textContent = totalPieces();
+  SFX.music('menu');
   show('scrIntro');
   drawIntroMap();
 }
@@ -1269,6 +1341,7 @@ function showIntro() {
 let hintTimer = 0;
 function startLevel() {
   show(null); game.state = 'playing';
+  SFX.start(); SFX.music('game');
   if (IS_MOBILE) window.screen.orientation?.lock?.('portrait').catch(() => {}); // only honoured in fullscreen / installed apps
   hint.style.opacity = 0.75; clearTimeout(hintTimer);
   hintTimer = setTimeout(() => { hint.style.opacity = 0; }, 4000);
@@ -1277,9 +1350,10 @@ function pauseGame() {
   if (game.state !== 'playing') return;
   game.state = 'paused'; stopInput();
   $('pLevel').textContent = `BÖLÜM ${index1()}/${LEVELS.length}`;
+  SFX.music('pause');
   show('scrPause');
 }
-function resumeGame() { if (game.state === 'paused') { show(null); game.state = 'playing'; } }
+function resumeGame() { if (game.state === 'paused') { show(null); game.state = 'playing'; SFX.music('game'); } }
 
 function completeWave() {
   const w = game.waves[game.wave];
@@ -1291,11 +1365,13 @@ function completeWave() {
   game.wave++;
   if (game.wave >= game.waves.length) {
     game.state = 'won'; keysDown.clear(); input.id = null;
+    SFX.music('off');
     window.dispatchEvent(new CustomEvent('LevelCompleted', { detail: { levelIndex: game.level.levelIndex, timeLeft: game.timeLeft } }));
     return;
   }
   const c = activeColor();
   setMagnetColor(c);
+  SFX.wave(); if (opened) SFX.gate();
   toast(opened ? `Kapı açıldı! Çarparak kır · Sıradaki: ${NAMES[c]}` : `Sıradaki renk: ${NAMES[c]}`, PALETTE[c], 2200);
 }
 addEventListener('LevelCompleted', () => {
@@ -1305,9 +1381,16 @@ addEventListener('LevelCompleted', () => {
   $('wTitle').innerHTML = `BÖLÜM ${pad2(index1())}<br>${upper(L.levelName)}`;
   $('wVida').textContent = `${totalDelivered()}/${totalPieces()}`;
   $('wTime').textContent = fmt(game.timeLeft);
+  const t = elapsed(), stars = starsFor(L, t), { prev } = saveRecord(game.index, stars, t);
+  $('wElapsed').textContent = fmt(t);
+  $('wBest').textContent = fmt(Math.min(prev.best ?? Infinity, t)) + (t < (prev.best ?? Infinity) && prev.stars ? ' · YENİ!' : '');
+  $('wStars').innerHTML = [0, 1, 2].map(i => `<span class="${i < stars ? 'on' : ''}" style="animation-delay:${0.25 + i * 0.22}s">★</span>`).join('');
+  $('wGoal').textContent = stars === 3 ? 'TÜM HEDEFLER TAMAM' : `${'★'.repeat(stars + 1)} İÇİN ${fmt(L.starTimes[stars === 1 ? 0 : 1])} ALTINDA BİTİR`;
+  $('wStamp').textContent = stars === 3 ? 'MÜKEMMEL' : 'TESLİM';
+  $('wRank').textContent = `${rankFor(totalStars())} · ★${totalStars()}`;
   $('wBins').textContent = `${full}/${game.waves.length}`;
   $('wDots').innerHTML = game.waves.map(w => dotHtml(w.color)).join('');
-  $('wNext').textContent = last ? 'TÜM BÖLÜMLER TAMAM ▸ 10/10' : `SIRADAKİ ▸ ${upper(LEVELS[next].levelName)}`;
+  $('wNext').textContent = last ? 'TÜM SİPARİŞLER TESLİM ▸ 10/10' : `SIRADAKİ ▸ ${upper(LEVELS[next].levelName)}`;
   $('btnNextT').textContent = last ? 'BAŞTAN BAŞLA' : 'SONRAKİ BÖLÜM';
   // A barcode that is the same for the same level and remaining time.
   let seed = (index1() * 7919 + Math.ceil(game.timeLeft) * 104729) >>> 0, bars = '';
@@ -1315,15 +1398,17 @@ addEventListener('LevelCompleted', () => {
   for (let x = 0; x < 230;) { const w = 1 + Math.floor(rnd() * 4), gap = 2 + Math.floor(rnd() * 2); bars += `<span style="width:${w}px;margin-right:${gap}px"></span>`; x += w + gap; }
   $('wBars').innerHTML = bars;
   $('wCode').textContent = `MC-${String(index1()).padStart(4, '0')}-${Math.ceil(game.timeLeft)}`;
+  SFX.win(stars, 0.7);
   const stamp = $('wStamp'); stamp.style.animation = 'none'; void stamp.offsetWidth; stamp.style.animation = '';
   // Let the last pieces land in their bin before the report covers the view.
   setTimeout(() => { if (game.state === 'won') show('scrWon'); }, 700);
 });
 function failLevel() {
   game.state = 'lost'; stopInput();
+  SFX.lose(); SFX.music('off');
   $('lVida').textContent = `${totalDelivered()} / ${totalPieces()}`;
   $('lSeg').innerHTML = segHtml(24);
-  $('lText').textContent = `${game.level.levelName} yeniden kurulacak.`;
+  $('lText').textContent = `Kamyon kaçtı. Sipariş yeniden hazırlanacak: ${game.level.levelName}.`;
   show('scrLost');
 }
 
@@ -1341,6 +1426,21 @@ on('btnPause', pauseGame);
 on('btnResume', resumeGame);
 on('btnRestart', () => playFrom(game.index));
 on('btnPauseMenu', showMenu);
+// Sound on/off: three buttons (menu, HUD, pause card) and the M key share one setting.
+function drawSound() {
+  const onNow = SFX.isEnabled();
+  for (const el of document.querySelectorAll('.snd')) el.classList.toggle('muted', !onNow);
+  $('sndPauseT').textContent = onNow ? 'SES AÇIK' : 'SES KAPALI';
+  $('musPauseT').textContent = SFX.isMusicOn() ? 'MÜZİK AÇIK' : 'MÜZİK KAPALI';
+  $('btnMusicPause').style.opacity = onNow ? '' : '.55';
+}
+const toggleSound = () => { SFX.toggle(); drawSound(); };
+for (const id of ['btnSoundMenu', 'btnSoundHud', 'btnSoundPause']) on(id, toggleSound);
+const toggleMusic = () => { SFX.toggleMusic(); drawSound(); };
+on('btnMusicPause', toggleMusic);
+drawSound();
+// Every interface button clicks (a keyboard shortcut that presses a button does too).
+document.addEventListener('click', e => { if (e.target.closest('button')) SFX.click(); });
 // Taps on the interface must not start the drag joystick underneath.
 for (const el of document.querySelectorAll('.ui')) el.addEventListener('pointerdown', e => e.stopPropagation());
 
@@ -1355,6 +1455,8 @@ addEventListener('keydown', e => {
     return;
   }
   if (e.repeat) return;
+  if (e.code === 'KeyM') { toggleSound(); return; }
+  if (e.code === 'KeyB') { toggleMusic(); return; }
   if (e.code === 'Escape' || e.code === 'KeyP') {
     if (game.state === 'playing') pauseGame();
     else if (game.state === 'paused') resumeGame();
@@ -1366,7 +1468,11 @@ addEventListener('keydown', e => {
 });
 function updateGame(dt) {
   if (game.state !== 'playing') return;
+  const before = Math.ceil(game.timeLeft);
   game.timeLeft = Math.max(0, game.timeLeft - dt);
+  const now = Math.ceil(game.timeLeft);
+  if (now < before && now <= 10 && now > 0) SFX.tick(now);
+  SFX.musicIntensity(game.timeLeft <= 10 ? 1 : 0);
   const w = game.waves[game.wave];
   if (w && bins[w.color].count >= w.total) completeWave();
   if (game.state === 'playing' && game.timeLeft <= 0) failLevel();
@@ -1376,7 +1482,9 @@ const setHtml = (id, html) => { if (hudCache[id] !== html) { hudCache[id] = html
 function drawGameHud() {
   if (screen !== null && screen !== 'scrPause') return;
   const tm = $('hTimer');
-  setHtml('hTimer', `<b>${fmt(game.timeLeft)}</b><span class="lbl" style="color:var(--mute)">BÖLÜM ${index1()}/${LEVELS.length}</span>`);
+  const L = game.level, e = elapsed(), goal = e < L.starTimes[1] ? 3 : e < L.starTimes[0] ? 2 : 0;
+  const goalHtml = goal ? `<span class="goal">${'★'.repeat(goal)} ${fmt(L.starTimes[goal === 3 ? 1 : 0] - e)}</span>` : '<span class="goal gone">★ SÜREYE YETİŞ</span>';
+  setHtml('hTimer', `<b>${fmt(game.timeLeft)}</b>${goalHtml}<span class="lbl" style="color:var(--mute)">BÖLÜM ${index1()}/${LEVELS.length}</span>`);
   tm.classList.toggle('low', game.state === 'playing' && game.timeLeft <= 10);
   setHtml('hVidaN', `${totalDelivered()}/${totalPieces()}`);
   setHtml('hSeg', segHtml(12));
@@ -1384,19 +1492,22 @@ function drawGameHud() {
   setHtml('hPill', `${dotHtml(c)}<span>AKTİF · ${upper(NAMES[c])}</span>${up ? `<span class="up">${up}</span>` : ''}`);
   const n = shell.pieces.length, isFull = n >= M.capacity;
   const comboText = combo.n > 1 && performance.now() - combo.last < 1400 ? ` · KOMBO x${combo.n}` : '';
-  setHtml('hCarry', `TAŞINAN ${n}${isFull ? ' · DOLU ▸ KUTUYA GÖTÜR' : ''}${comboText}`);
+  const slow = game.level?.loadDrag ? Math.round((1 - loadFactor()) * 100) : 0;
+  setHtml('hCarry', `TAŞINAN ${n}${isFull ? ' · DOLU ▸ KUTUYA GÖTÜR' : ''}${slow >= 15 ? ` · AĞIR −%${slow} HIZ` : ''}${comboText}`);
   $('hCarry').classList.toggle('full', isFull);
 }
 loadLevel(game.unlocked);
 showMenu();
 
 // ---------- simulation ----------
+// Ağır Yük levels: every carried piece slows the magnet a little, down to 45% speed.
+const loadFactor = () => Math.max(0.45, 1 - shell.pieces.length * (game.level?.loadDrag ?? 0));
 const R = CFG.pieceRadius, P = CFG.pull, G = 16, STACK = PILE.stack;
 const tmp = new THREE.Vector3();
 const settled = [];
 function simulate(dt) {
   const [sx, sy] = stick(), cp = CFG.player;
-  const tx = sx * cp.maxSpeed, tz = sy * cp.maxSpeed;
+  const load = loadFactor(), tx = sx * cp.maxSpeed * load, tz = sy * cp.maxSpeed * load;
   const sharp = (tx || tz) ? cp.accel : cp.decel, k = 1 - Math.exp(-sharp * dt);
   const px = player.vel.x, pz = player.vel.z;
   player.vel.x += (tx - player.vel.x) * k; player.vel.z += (tz - player.vel.z) * k;
@@ -1413,7 +1524,7 @@ function simulate(dt) {
   if (bh) {
     const speed = Math.hypot(player.vel.x, player.vel.z);
     if (bh.b.state === 'open' || (bh.b.unlockColor == null && speed >= CFG.balance.crateBreakSpeed)) shatter(bh.b, player.pos.x, player.pos.z);
-    else { const vn = player.vel.x * bh.nx + player.vel.z * bh.nz; if (vn < 0) { player.vel.x -= bh.nx * vn; player.vel.z -= bh.nz * vn; } }
+    else { const vn = player.vel.x * bh.nx + player.vel.z * bh.nz; if (vn < 0) { if (vn < -3) SFX.bump(Math.min(1, -vn / CFG.player.maxSpeed + 0.3)); player.vel.x -= bh.nx * vn; player.vel.z -= bh.nz * vn; } }
   }
   const hit = pushOutOfBins(player.pos, 0.6); if (hit) player.vel[hit] = 0;
   for (const b of bins) if (b.active && binGap(b, player.pos.x, player.pos.z) < shell.outer + BIN.reach) deposit(b);
@@ -1556,13 +1667,24 @@ function simulate(dt) {
 
 // ---------- loop ----------
 const FRAME_MS = 1000 / QUALITY.targetFps;
-let last = performance.now(), hudTimer = 0, frames = 0, fps = QUALITY.targetFps, slowWindows = 0;
+let last = performance.now(), hudTimer = 0, frames = 0, fps = QUALITY.targetFps, slowWindows = 0, fastWindows = 0, playingFor = 0;
+const MAX_PIXEL_RATIO = Math.max(QUALITY.minPixelRatio, Math.min(devicePixelRatio, QUALITY.pixelRatio));
+function setPixelRatio(r) {
+  pixelRatio = r; renderer.setPixelRatio(r); composer.setPixelRatio(r); resize();
+}
+// Judged only during play (menus and level loading stutter for reasons resolution cannot fix).
+// Drops a step after 1.5 s of slow frames and climbs back after 5 s of smooth ones, so a
+// passing hiccup no longer leaves the game blurry for the rest of the session.
 function adaptResolution() {
-  slowWindows = fps < QUALITY.targetFps * 0.85 ? slowWindows + 1 : 0;
-  if (slowWindows < 3 || pixelRatio <= QUALITY.minPixelRatio) return;
-  slowWindows = 0;
-  pixelRatio = Math.max(QUALITY.minPixelRatio, pixelRatio - 0.25);
-  renderer.setPixelRatio(pixelRatio); composer.setPixelRatio(pixelRatio); resize();
+  if (game.state !== 'playing' || playingFor < 2) { slowWindows = fastWindows = 0; return; }
+  const slow = fps < QUALITY.targetFps * 0.85, smooth = fps >= QUALITY.targetFps * 0.97;
+  slowWindows = slow ? slowWindows + 1 : 0;
+  fastWindows = smooth ? fastWindows + 1 : 0;
+  if (slowWindows >= 3 && pixelRatio > QUALITY.minPixelRatio) {
+    slowWindows = 0; setPixelRatio(Math.max(QUALITY.minPixelRatio, pixelRatio - 0.25));
+  } else if (fastWindows >= 10 && pixelRatio < MAX_PIXEL_RATIO) {
+    fastWindows = 0; setPixelRatio(Math.min(MAX_PIXEL_RATIO, pixelRatio + 0.25));
+  }
 }
 // ---------- GPU context loss ----------
 // If the GPU/driver resets, every texture and render target is gone and three.js cannot
@@ -1589,8 +1711,10 @@ function frame(now) {
   {
     if (game.state !== 'paused') simulate(dt);
     updateGame(dt); updateCamera(dt); drawStick(); drawGameHud();
+    SFX.hum(game.state === 'playing', Math.hypot(player.vel.x, player.vel.z) / CFG.player.maxSpeed, shell.pieces.length);
     if (!sceneHidden()) composer.render();
     frames++; hudTimer += elapsed / 1000;
+    playingFor = game.state === 'playing' ? playingFor + dt : 0;
     if (hudTimer > 0.5) {
       fps = Math.round(frames / hudTimer); frames = 0; hudTimer = 0;
       adaptResolution();

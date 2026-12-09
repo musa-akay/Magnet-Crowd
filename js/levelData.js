@@ -15,79 +15,113 @@
 //                     gate   true = this wave's area is closed by a breakable gate that opens
 //                            once the previous wave is delivered (unused by pile / vortex)
 //   agitatorSpeed   turntable speed in rad/s; 0 = still pool
-//   timeLimit       seconds for the level
+//   timeLimit       seconds for the level (finishing in time = 1 star)
+//   starTimes       [twoStar, threeStar]: finish within this many seconds (wrong-colour penalties
+//                   count as time spent) for 2 / 3 stars
+//   wrongPenalty    optional seconds lost per wrong-colour hit (default in index.html CFG.balance)
+//   loadDrag        optional slowdown per carried piece: speed x max(0.45, 1 - n * loadDrag)
 //   pattern         optional generator settings: spokes (breakable radial walls per ring),
 //                   slicesPerColor and twist (vortex)
 //   minArenaRadius  optional lower bound for the pool size
+//   brief           one-line order text on the intro card (filled from BRIEFS below)
 
 (function () {
 const COLORS = { MERCAN: 0, KOBALT: 1, HARDAL: 2, ZUMRUT: 3 };
 const { MERCAN, KOBALT, HARDAL, ZUMRUT } = COLORS;
 
+// Times were set from an autopilot run (perfect aim, keyboard): 3 stars is about twice its time,
+// 2 stars about three times, the limit about five times. Re-tune after playtesting by hand.
 const LEVELS = [
+  // 1 - Öğret: topla ve bırak. Tek renk, tek kutu.
   {
     levelIndex: 1, levelName: 'İlk Çekim',
     arenaShape: 'roundedSquare', patternType: 'colorClusters',
-    colorWaves: [{ color: MERCAN, count: 24 }, { color: KOBALT, count: 24 }],
-    agitatorSpeed: 0, timeLimit: 80,
+    colorWaves: [{ color: MERCAN, count: 40 }],
+    agitatorSpeed: 0, timeLimit: 30, starTimes: [17, 10],
   },
+  // 2 - Öğret: iki renk, doğru kutuyu seç.
   {
-    levelIndex: 2, levelName: 'Renk Kapısı',
+    levelIndex: 2, levelName: 'İki Kutu',
+    arenaShape: 'circle', patternType: 'colorClusters',
+    colorWaves: [{ color: MERCAN, count: 24 }, { color: KOBALT, count: 24 }],
+    agitatorSpeed: 0, timeLimit: 55, starTimes: [30, 19],
+  },
+  // 3 - Öğret: kapı, yani sıralama.
+  {
+    levelIndex: 3, levelName: 'Renk Kapısı',
     arenaShape: 'circle', patternType: 'colorClusters',
     colorWaves: [{ color: KOBALT, count: 28 }, { color: HARDAL, count: 28, gate: true }],
-    agitatorSpeed: 0, timeLimit: 90,
+    agitatorSpeed: 0, timeLimit: 50, starTimes: [26, 16],
   },
+  // 4 - Sına: katmanları dıştan içe soy.
   {
-    levelIndex: 3, levelName: 'Soğan',
+    levelIndex: 4, levelName: 'Soğan',
     arenaShape: 'circle', patternType: 'concentricRings',
-    colorWaves: [{ color: MERCAN, count: 36 }, { color: HARDAL, count: 30, gate: true }, { color: KOBALT, count: 22, gate: true }],
-    agitatorSpeed: 0, timeLimit: 120,
+    colorWaves: [{ color: MERCAN, count: 30 }, { color: HARDAL, count: 26, gate: true }, { color: KOBALT, count: 20, gate: true }],
+    agitatorSpeed: 0, timeLimit: 75, starTimes: [44, 28],
   },
+  // 5 - Nefes: kısa ve kolay; üç yıldız için hız denemesi.
   {
-    levelIndex: 4, levelName: 'Kabuk Kabuk',
-    arenaShape: 'hexagon', patternType: 'concentricRings',
-    colorWaves: [{ color: ZUMRUT, count: 40 }, { color: MERCAN, count: 34, gate: true }, { color: HARDAL, count: 26, gate: true }],
-    agitatorSpeed: 0, timeLimit: 135,
+    levelIndex: 5, levelName: 'Nefes',
+    arenaShape: 'roundedSquare', patternType: 'colorClusters',
+    colorWaves: [{ color: ZUMRUT, count: 16 }, { color: MERCAN, count: 16 }, { color: KOBALT, count: 16 }],
+    agitatorSpeed: 0, timeLimit: 60, starTimes: [35, 22],
   },
+  // 6 - Öğret: hareketli zemin, akıntıyı kullan.
   {
-    levelIndex: 5, levelName: 'Girdap',
+    levelIndex: 6, levelName: 'Girdap',
     arenaShape: 'circle', patternType: 'turntableVortex',
-    colorWaves: [{ color: KOBALT, count: 30 }, { color: MERCAN, count: 30 }, { color: HARDAL, count: 30 }],
-    agitatorSpeed: 0.32, timeLimit: 140,
+    colorWaves: [{ color: KOBALT, count: 26 }, { color: MERCAN, count: 26 }, { color: HARDAL, count: 26 }],
+    agitatorSpeed: 0.32, timeLimit: 105, starTimes: [62, 40],
     pattern: { slicesPerColor: 3, twist: 0.3 },
   },
+  // 7 - Öğret: karışık yığın. Yanlış renk pahalı, yaklaşma açısını seç.
   {
-    levelIndex: 6, levelName: 'Vida Tepesi',
-    arenaShape: 'roundedSquare', patternType: 'pyramidPile',
-    colorWaves: [{ color: HARDAL, count: 45 }, { color: ZUMRUT, count: 40 }, { color: MERCAN, count: 35 }],
-    agitatorSpeed: 0, timeLimit: 160,
-  },
-  {
-    levelIndex: 7, levelName: 'Çığ',
+    levelIndex: 7, levelName: 'Karışık Yığın',
     arenaShape: 'hexagon', patternType: 'pyramidPile',
-    colorWaves: [{ color: MERCAN, count: 55 }, { color: KOBALT, count: 50 }, { color: ZUMRUT, count: 45 }],
-    agitatorSpeed: 0, timeLimit: 190,
+    colorWaves: [{ color: HARDAL, count: 40 }, { color: ZUMRUT, count: 36 }, { color: MERCAN, count: 32 }],
+    agitatorSpeed: 0, timeLimit: 150, starTimes: [90, 60],
+    wrongPenalty: 4,
   },
+  // 8 - Öğret: yük arttıkça yavaşlarsın. Bir tur daha mı, yoksa boşalt mı?
   {
-    levelIndex: 8, levelName: 'Dört Kat',
-    arenaShape: 'circle', patternType: 'concentricRings',
-    colorWaves: [{ color: KOBALT, count: 44 }, { color: ZUMRUT, count: 38, gate: true }, { color: MERCAN, count: 30, gate: true }, { color: HARDAL, count: 22, gate: true }],
-    agitatorSpeed: 0, timeLimit: 190,
+    levelIndex: 8, levelName: 'Ağır Yük',
+    arenaShape: 'roundedSquare', patternType: 'colorClusters',
+    colorWaves: [{ color: KOBALT, count: 34 }, { color: ZUMRUT, count: 34 }, { color: MERCAN, count: 34 }, { color: HARDAL, count: 34 }],
+    agitatorSpeed: 0, timeLimit: 90, starTimes: [52, 34],
+    loadDrag: 0.016,
   },
+  // 9 - Birleştir: katmanlar + kırılacak duvarlar.
   {
     levelIndex: 9, levelName: 'Labirent Soğan',
     arenaShape: 'hexagon', patternType: 'concentricRings',
-    colorWaves: [{ color: HARDAL, count: 46 }, { color: MERCAN, count: 40, gate: true }, { color: ZUMRUT, count: 32, gate: true }, { color: KOBALT, count: 24, gate: true }],
-    agitatorSpeed: 0, timeLimit: 215,
+    colorWaves: [{ color: HARDAL, count: 40 }, { color: MERCAN, count: 34, gate: true }, { color: ZUMRUT, count: 28, gate: true }, { color: KOBALT, count: 22, gate: true }],
+    agitatorSpeed: 0, timeLimit: 100, starTimes: [60, 40],
     pattern: { spokes: 3 },
   },
+  // 10 - Final: dönen zemin + karışık yığın + ağır yük, hepsi birden.
   {
     levelIndex: 10, levelName: 'Final: Dev Yığın',
     arenaShape: 'circle', patternType: 'pyramidPile',
-    colorWaves: [{ color: MERCAN, count: 70 }, { color: KOBALT, count: 66 }, { color: HARDAL, count: 62 }, { color: ZUMRUT, count: 58 }],
-    agitatorSpeed: 0.16, timeLimit: 330,
+    colorWaves: [{ color: MERCAN, count: 50 }, { color: KOBALT, count: 46 }, { color: HARDAL, count: 42 }, { color: ZUMRUT, count: 38 }],
+    agitatorSpeed: 0.16, timeLimit: 240, starTimes: [155, 105],
+    wrongPenalty: 3, loadDrag: 0.008,
   },
 ];
+
+const BRIEFS = [
+  'Küçük bir atölyeden gelen kırmızı hurda. Tek konteyner, tek kamyon.',
+  'Bir mahalle toplama noktası: kırmızı ve mavi metal ayrı konteynerlere gidecek.',
+  'Mavi parçalar kamyona yüklenmeden hardal kapısı açılmaz. Sırayla çalış.',
+  'Üst üste yığılmış katmanlar. Dıştan içe soy, kapıları sırayla aç.',
+  'Sakin bir vardiya. Üç renk, kısa süre: rekor için fırsat.',
+  'Döner platformlu bir ayrıştırma hattı. Akıntıyı kullan, boşa kürek çekme.',
+  'Karışık bir hurda tepesi geldi. Yanlış konteynere atılan parça sevkiyatı geciktirir.',
+  'Dört konteyner, ağır yük. Taşıdıkça yavaşlarsın, sık sık boşalt.',
+  'Duvarlarla bölünmüş eski bir depo. Kırarak ilerle, sırayı bozma.',
+  'Büyük sevkiyat: dönen zemin, dev yığın ve ağır yük. Tesisin en büyük siparişi.',
+];
+LEVELS.forEach((l, i) => { l.brief = BRIEFS[i]; });
 
 const SHAPES = ['circle', 'hexagon', 'roundedSquare'];
 const PATTERNS = ['colorClusters', 'concentricRings', 'pyramidPile', 'turntableVortex'];
@@ -106,6 +140,11 @@ function validateLevel(level) {
     seen.add(w.color);
   }
   if (!(level.timeLimit > 0)) throw new Error(`${where}: timeLimit must be positive`);
+  const st = level.starTimes;
+  if (!Array.isArray(st) || st.length !== 2 || !(st[1] > 0 && st[1] < st[0] && st[0] < level.timeLimit))
+    throw new Error(`${where}: starTimes must be [twoStar, threeStar] with 0 < threeStar < twoStar < timeLimit`);
+  if (level.wrongPenalty != null && !(level.wrongPenalty >= 0)) throw new Error(`${where}: wrongPenalty must be 0 or more`);
+  if (level.loadDrag != null && !(level.loadDrag >= 0)) throw new Error(`${where}: loadDrag must be 0 or more`);
   if (!(level.agitatorSpeed >= 0)) throw new Error(`${where}: agitatorSpeed must be 0 or more`);
   return level;
 }
