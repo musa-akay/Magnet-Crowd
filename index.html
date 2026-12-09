@@ -6,33 +6,124 @@
 <title>Magnet Crowd</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #ede6d9; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
-  canvas { display: block; touch-action: none; }
-  #hud { position: fixed; left: max(16px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); font: 600 clamp(13px, 2.2vmin, 20px)/1.3 system-ui, sans-serif; color: #33353f; pointer-events: none; text-shadow: 0 1px 0 rgba(255,255,255,.6); }
-  #timer { position: fixed; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); font: 800 clamp(26px, 5vmin, 44px)/1 system-ui, sans-serif; color: #33353f; pointer-events: none; text-shadow: 0 2px 0 rgba(255,255,255,.7); font-variant-numeric: tabular-nums; text-align: center; }
-  #timer small { display: block; font: 700 clamp(12px, 2vmin, 16px)/1.4 system-ui, sans-serif; opacity: .7; }
-  #timer.low { color: #FF2E4D; animation: pulse .5s ease-in-out infinite alternate; }
-  @keyframes pulse { to { transform: translateX(-50%) scale(1.12); } }
-  #goal { position: fixed; right: max(16px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); width: clamp(140px, 24vmin, 240px); font: 700 clamp(13px, 2.2vmin, 18px)/1.3 system-ui, sans-serif; color: #33353f; pointer-events: none; text-align: right; }
-  #goalBar { height: 10px; margin-top: 6px; border-radius: 6px; background: rgba(51,53,63,.15); overflow: hidden; }
-  #goalFill { height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, #FF2E4D, #FFC300, #00D98B, #1F6BFF); transition: width .25s; }
-  #panel { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(237,230,217,.55); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
-  #panel.hide { display: none; }
-  #card { min-width: min(360px, 86vw); padding: 28px 32px; border-radius: 22px; background: rgba(255,255,255,.92); box-shadow: 0 18px 50px rgba(51,53,63,.22); text-align: center; font: 500 17px/1.5 system-ui, sans-serif; color: #33353f; }
-  #card h1 { margin: 0 0 6px; font-size: clamp(28px, 5vmin, 40px); }
-  #card p { margin: 6px 0; }
-  #card .big { font-size: 22px; font-weight: 800; }
-  #card button { margin-top: 18px; padding: 14px 34px; border: 0; border-radius: 999px; font: 800 18px system-ui, sans-serif; color: #fff; background: #1F6BFF; cursor: pointer; box-shadow: 0 6px 0 #1550c4; }
-  #card button:disabled { opacity: .45; cursor: default; }
-  #card button:active { transform: translateY(4px); box-shadow: 0 2px 0 #1550c4; }
-  #card .key { opacity: .55; font-size: 13px; margin-top: 10px; }
-  #toast { position: fixed; left: 50%; top: 24%; transform: translate(-50%, 8px); padding: 10px 22px; border-radius: 999px; background: rgba(255,255,255,.92); box-shadow: 0 8px 24px rgba(51,53,63,.18); font: 800 clamp(15px, 2.6vmin, 22px) system-ui, sans-serif; color: #33353f; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; white-space: nowrap; }
+  canvas { display: block; touch-action: none; margin: 0 auto; }
+  /* computer: HUD spreads to the window edges */
+  body.desktop #hudBar .in { width: 100%; max-width: none; padding: 18px 28px 0; }
+  body.desktop #hTimer { width: 160px; }
+  body.desktop #hVida { width: 140px; }
+  /* phone held sideways: ask to turn it upright */
+  #rotate { position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--panel); color: var(--cream); font: 700 18px var(--mono); letter-spacing: .06em; text-align: center; padding: 24px; }
+  #rotate svg { animation: tilt 1.6s ease-in-out infinite; }
+  @keyframes tilt { 0%, 30% { transform: rotate(-90deg); } 60%, 100% { transform: rotate(0); } }
+  body.sideways #rotate { display: flex; }
+  :root { --ink: #1c1d21; --ink2: #55524a; --paper: #e4dfd2; --panel: #17191d; --cream: #f3f0e6; --mute: #a9a597; --yel: #FFC300;
+    --mono: 'IBM Plex Mono', ui-monospace, Consolas, monospace; --cond: 'Barlow Condensed', 'Arial Narrow', system-ui, sans-serif; }
+  .ui, .ui * { box-sizing: border-box; }
+  .ui { font-family: var(--mono); color: var(--ink); }
+  .lbl { font: 600 12px var(--mono); letter-spacing: .08em; color: var(--ink2); }
+  .haz { position: absolute; left: 0; right: 0; top: 0; height: 10px; background: repeating-linear-gradient(-45deg, var(--yel) 0 10px, var(--ink) 10px 20px); }
+  .haz.bot { top: auto; bottom: 0; height: 14px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; display: inline-block; background: radial-gradient(circle at 35% 30%, #fff 0 12%, var(--c) 42%, var(--d) 100%); box-shadow: 0 0 0 2px var(--ring, var(--ink)), 0 0 9px var(--c); }
+  .dark { background: var(--panel); color: var(--cream); border-radius: 8px; box-shadow: inset 0 2px 0 rgba(0,0,0,.5), 0 0 0 2px var(--ink); }
+  .btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 52px; border: 2px solid var(--ink); border-radius: 12px; padding: 0;
+    background: linear-gradient(#f6f3ea, #dfdacb); color: var(--ink); font: 900 22px var(--cond); letter-spacing: 1.5px; cursor: pointer;
+    box-shadow: inset 0 2px 0 rgba(255,255,255,.55), inset 0 -3px 0 rgba(0,0,0,.16), 0 7px 0 var(--sh, var(--ink)); transition: transform .06s, box-shadow .06s; }
+  .btn:active { transform: translateY(5px); box-shadow: inset 0 2px 0 rgba(255,255,255,.55), inset 0 -3px 0 rgba(0,0,0,.16), 0 2px 0 var(--sh, var(--ink)); }
+  .btn.yel { background: linear-gradient(#ffd84a, var(--yel)); height: 68px; font-size: 32px; }
+  .btn.big { height: 74px; font-size: 36px; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn svg { flex: none; }
+  .sq { width: 46px; height: 46px; flex: none; border: 2px solid var(--ink); border-radius: 10px; padding: 0; display: flex; align-items: center; justify-content: center; cursor: pointer;
+    background: linear-gradient(#f6f3ea, #dfdacb); color: var(--ink); box-shadow: 0 4px 0 var(--ink); }
+  .sq.dk { background: linear-gradient(#3d3f47, #26282e); color: var(--cream); }
+  .sq:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+  .scr { position: fixed; inset: 0; display: none; justify-content: center; background: var(--paper); background-image: radial-gradient(rgba(28,29,33,.11) 1px, transparent 1.3px); background-size: 14px 14px; overflow: hidden; z-index: 5; }
+  .scr.on { display: flex; }
+  .scr.night { background: var(--panel); }
+  .col { position: relative; width: min(430px, 100%); height: 100%; display: flex; flex-direction: column; padding: max(24px, env(safe-area-inset-top)) 26px max(40px, env(safe-area-inset-bottom)); }
+  .grow { flex: 1; min-height: 8px; }
+  .row { display: flex; align-items: center; }
+  .seg { display: flex; gap: 3px; width: 100%; }
+  .seg span { flex: 1; height: 10px; border-radius: 2px; background: #3b3d45; }
+  #lSeg span { height: 24px; background: #33353d; }
+  /* main */
+  .title { font: 900 clamp(76px, 25vw, 104px)/.82 var(--cond); letter-spacing: -1px; margin-top: 18px; }
+  .title.out { color: transparent; -webkit-text-stroke: 2.5px var(--ink); margin-top: 0; }
+  .art { flex: 1; min-height: 120px; display: flex; align-items: center; justify-content: center; }
+  .art svg { width: 100%; max-height: 280px; }
+  /* levels */
+  .lvl { height: 58px; border-radius: 9px; padding: 0 14px; display: flex; align-items: center; gap: 12px; background: #efebdf; border: 2px solid var(--ink); box-shadow: 0 3px 0 var(--ink); cursor: pointer; flex: none; width: 100%; text-align: left; color: var(--ink); font: inherit; }
+  .lvl .n { font: 700 18px var(--mono); width: 30px; }
+  .lvl .nm { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .lvl .nm b { font: 800 20px/1.05 var(--cond); letter-spacing: .5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lvl .nm i { font: normal 600 12px var(--mono); letter-spacing: .06em; color: var(--ink2); }
+  .lvl .dots { display: flex; gap: 7px; }
+  .lvl .ok { width: 22px; height: 22px; border-radius: 5px; background: var(--ink); color: #fff; display: flex; align-items: center; justify-content: center; flex: none; }
+  .lvl.cur { background: var(--ink); color: var(--cream); box-shadow: inset 7px 0 0 var(--yel), 0 3px 0 var(--ink); }
+  .lvl.cur .nm i { color: var(--mute); }
+  .lvl.cur .dot { --ring: var(--cream); }
+  .lvl.lock { background: repeating-linear-gradient(-45deg, rgba(28,29,33,.08) 0 6px, transparent 6px 12px), #dcd7c9; color: var(--ink2); border: 2px dashed rgba(28,29,33,.38); box-shadow: none; cursor: default; }
+  .lvl.lock .dot { filter: grayscale(1); opacity: .45; box-shadow: 0 0 0 2px rgba(28,29,33,.4); }
+  #lvlList { display: flex; flex-direction: column; gap: 7px; overflow-y: auto; margin: 16px -6px 0; padding: 2px 6px 10px; flex: 1; touch-action: pan-y; }
+  /* intro */
+  .big-name { font: 900 clamp(60px, 22vw, 96px)/.85 var(--cond); letter-spacing: -1px; margin-top: 10px; overflow-wrap: anywhere; }
+  #introMap { flex: 1; min-height: 120px; display: flex; align-items: center; justify-content: center; }
+  #introMap canvas { max-width: 100%; max-height: 100%; }
+  .wave { display: flex; align-items: center; gap: 10px; height: 38px; border-bottom: 1.5px dashed rgba(28,29,33,.35); }
+  .wave .k { width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: var(--cream); font: 700 13px var(--mono); display: flex; align-items: center; justify-content: center; }
+  .wave b { font: 800 22px var(--cond); letter-spacing: .5px; }
+  .wave .gate { font: 600 12px var(--mono); letter-spacing: .06em; display: flex; align-items: center; gap: 4px; border: 1.5px solid var(--ink); border-radius: 4px; padding: 1px 6px; }
+  .wave .cnt { margin-left: auto; font: 700 15px var(--mono); }
+  .tip { font: 500 13px/1.5 var(--mono); margin-top: 14px; }
+  .stats { display: flex; gap: 12px; margin: 14px 0 22px; }
+  .stats > div { flex: 1; display: flex; align-items: baseline; justify-content: space-between; padding: 8px 14px; }
+  .stats b { font: 700 26px var(--mono); }
+  /* won */
+  .bulb { height: 22px; border-radius: 11px; background: var(--panel); box-shadow: 0 0 0 2px var(--ink), inset 0 3px 0 rgba(0,0,0,.6); margin: 18px 6px 0; flex: none; }
+  .receipt { margin: -10px 24px 0; filter: drop-shadow(0 5px 0 rgba(28,29,33,.2)); flex: 1; min-height: 0; display: flex; }
+  .receipt > div { flex: 1; background: #fbf9f3; padding: 22px 20px 30px; display: flex; flex-direction: column; overflow: hidden;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), 95% 100%, 90% calc(100% - 10px), 85% 100%, 80% calc(100% - 10px), 75% 100%, 70% calc(100% - 10px), 65% 100%, 60% calc(100% - 10px), 55% 100%, 50% calc(100% - 10px), 45% 100%, 40% calc(100% - 10px), 35% 100%, 30% calc(100% - 10px), 25% 100%, 20% calc(100% - 10px), 15% 100%, 10% calc(100% - 10px), 5% 100%, 0 calc(100% - 10px)); }
+  .rline { display: flex; align-items: center; font: 700 13px var(--mono); letter-spacing: .03em; height: 30px; }
+  .rline i { flex: 1; border-bottom: 2px dotted rgba(28,29,33,.45); margin: 0 6px 3px; }
+  .stamp { margin: 14px 0 0; align-self: center; transform: rotate(-7deg); border: 4px double #007a52; color: #007a52; border-radius: 6px; padding: 4px 18px 0; font: 900 62px/.95 var(--cond); letter-spacing: 2px; animation: stamp .35s cubic-bezier(.2,1.6,.4,1) both .15s; }
+  @keyframes stamp { from { transform: rotate(-7deg) scale(2.2); opacity: 0; } to { transform: rotate(-7deg) scale(1); opacity: 1; } }
+  .bars { margin-top: 10px; display: flex; height: 34px; overflow: hidden; flex: none; }
+  .bars span { height: 100%; background: var(--ink); flex: none; }
+  /* lost */
+  .lost-t { font: 900 clamp(84px, 29vw, 118px)/.82 var(--cond); letter-spacing: -1px; color: var(--cream); margin-top: 22px; }
+  .zero { font: 700 84px/1 var(--mono); color: #ff6b7e; text-shadow: 0 0 18px rgba(255,46,77,.55); }
+  /* pause */
+  #scrPause { background: rgba(23,25,29,.72); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); align-items: center; }
+  #scrPause .card { width: min(330px, 88vw); background: var(--paper); border: 2px solid var(--ink); border-radius: 14px; padding: 26px 22px 30px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 8px 0 var(--ink); position: relative; overflow: hidden; }
+  /* hud */
+  #hudBar { position: fixed; left: 0; right: 0; top: 0; display: none; justify-content: center; pointer-events: none; z-index: 3; }
+  #hudBar.on { display: flex; }
+  #hudBar .in { position: relative; width: min(520px, var(--stage-w, 100%), 100%); padding: max(12px, env(safe-area-inset-top)) 14px 0; display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 10px; }
+  #hudBar button { pointer-events: auto; margin-top: 6px; }
+  #hTimer { width: 136px; text-align: center; padding: 6px 0; }
+  #hTimer b { display: block; font: 700 34px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+  #hTimer.low b { color: #ff6b7e; animation: pulse .5s ease-in-out infinite alternate; }
+  #hVida { justify-self: end; width: 112px; margin-top: 6px; padding: 7px 10px 9px; }
+  #hVida .row { justify-content: space-between; align-items: baseline; }
+  #hVida b { font: 700 16px var(--mono); }
+  #hPill { grid-column: 1 / -1; justify-self: center; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 14px; margin-top: 8px; font: 700 14px var(--mono); letter-spacing: .06em; transition: transform .2s; }
+  #hPill .dot { width: 14px; height: 14px; --ring: var(--panel); }
+  #hPill .up { display: flex; gap: 6px; margin-left: 2px; }
+  #hPill .up .dot { width: 9px; height: 9px; box-shadow: 0 0 0 2px var(--panel); }
+  #hCarry { grid-column: 1 / -1; justify-self: center; font: 600 12px var(--mono); letter-spacing: .08em; color: var(--ink2); background: rgba(243,240,230,.75); border-radius: 6px; padding: 2px 8px; }
+  #hCarry.full { color: #fff; background: #FF2E4D; }
+  @keyframes pulse { from { opacity: 1; } to { opacity: .45; } }
+  #toast { position: fixed; left: 50%; top: 26%; transform: translate(-50%, 8px); padding: 10px 18px; border-radius: 8px; background: var(--panel); box-shadow: 0 0 0 2px var(--ink), 0 6px 0 rgba(28,29,33,.35); font: 700 clamp(13px, 2.2vmin, 17px) var(--mono); letter-spacing: .04em; color: var(--cream); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; width: max-content; max-width: calc(100vw - 32px); text-align: center; z-index: 4; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
-  #hint { position: fixed; left: 0; right: 0; bottom: max(24px, env(safe-area-inset-bottom)); text-align: center; font: 500 clamp(14px, 2.4vmin, 18px) system-ui, sans-serif; color: #33353f; opacity: .75; pointer-events: none; transition: opacity .6s; }
-  #err { position: fixed; inset: 0; display: none; background: #ede6d9; align-items: center; justify-content: center; padding: 24px; text-align: center; font: 18px system-ui, sans-serif; color: #33353f; }
+  #hint { position: fixed; left: 50%; transform: translateX(-50%); width: var(--stage-w, 100%); padding: 0 12px; bottom: max(24px, env(safe-area-inset-bottom)); text-align: center; font: 600 clamp(12px, 2vmin, 15px) var(--mono); letter-spacing: .04em; color: var(--ink); opacity: .75; pointer-events: none; transition: opacity .6s; z-index: 2; }
+  #err { position: fixed; inset: 0; display: none; background: var(--paper); align-items: center; justify-content: center; padding: 24px; text-align: center; font: 600 16px var(--mono); color: var(--ink); z-index: 9; }
   .stick { position: fixed; left: 0; top: 0; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .15s; }
   #stickBase { width: 120px; height: 120px; margin: -60px 0 0 -60px; border: 2px solid rgba(51,53,63,.22); background: rgba(255,255,255,.18); }
   #stickKnob { width: 46px; height: 46px; margin: -23px 0 0 -23px; background: rgba(51,53,63,.32); }
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800;900&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 <script type="importmap">
 { "imports": {
   "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
@@ -41,13 +132,100 @@
 </script>
 </head>
 <body>
-<div id="hud"></div>
-<div id="timer"></div>
-<div id="goal"><span id="goalText"></span><div id="goalBar"><div id="goalFill"></div></div></div>
+<div id="rotate" class="ui"><svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>TELEFONU DİK TUT</div>
+<div id="hudBar" class="ui"><div class="in">
+  <button id="btnPause" class="sq dk" aria-label="Duraklat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg></button>
+  <div id="hTimer" class="dark"><b>0:00</b><span class="lbl" style="color:var(--mute)" id="hLevel">BÖLÜM 1/10</span></div>
+  <div id="hVida" class="dark"><div class="row"><b id="hVidaN">0/0</b><span class="lbl" style="color:var(--mute)">VİDA</span></div><div class="seg" id="hSeg" style="margin-top:6px"></div></div>
+  <div id="hPill" class="dark"></div>
+  <div id="hCarry"></div>
+</div></div>
 <div id="stickBase" class="stick"></div>
 <div id="stickKnob" class="stick"></div>
-<div id="hint">W A S D / ok tuşlarıyla sür &middot; sadece aktif rengi topla, kutusuna götür &middot; N: sonraki bölüm, R: yenile</div>
-<div id="panel"><div id="card"><div id="cardBody"><p>Yükleniyor…</p></div><button id="cardBtn" disabled>Başla</button><div class="key">veya Enter</div></div></div>
+<div id="hint">W A S D / OK TUŞLARIYLA SÜR &middot; ESC: DURAKLAT</div>
+
+<div id="scrMenu" class="scr ui on"><div class="haz"></div><div class="col">
+  <div class="row" style="justify-content:space-between"><span class="lbl">MC-01 · MIKNATIS BİRİMİ</span><span class="row" style="gap:8px"><span class="lbl" id="menuState">YÜKLENİYOR</span><span class="dot" id="menuLed" style="--c:#FFC300;--d:#b38900;width:10px;height:10px"></span></span></div>
+  <div class="title">MAGNET</div><div class="title out">CROWD</div>
+  <div class="lbl" style="color:var(--ink);font-size:13px;margin-top:14px">DOĞRU RENGİ TOPLA ▸ KUTUSUNA TAŞI</div>
+  <div class="art"><svg viewBox="0 0 390 300" aria-hidden="true">
+    <g fill="none" stroke="#1c1d21" stroke-width="1.6" opacity=".45" stroke-dasharray="6 5">
+      <ellipse cx="195" cy="150" rx="105" ry="44"/><ellipse cx="195" cy="150" rx="150" ry="78"/><ellipse cx="195" cy="150" rx="188" ry="116"/>
+    </g>
+    <g stroke="#1c1d21" stroke-width="2">
+      <circle cx="62" cy="96" r="9" fill="#FF2E4D"/><circle cx="328" cy="208" r="9" fill="#1F6BFF"/><circle cx="96" cy="226" r="7" fill="#FFC300"/>
+      <circle cx="300" cy="70" r="7" fill="#00D98B"/><circle cx="40" cy="168" r="6" fill="#1F6BFF"/><circle cx="352" cy="124" r="6" fill="#FF2E4D"/>
+    </g>
+    <rect x="133" y="126" width="62" height="48" rx="6" fill="#FF2E4D"/><rect x="195" y="126" width="62" height="48" rx="6" fill="#1F6BFF"/>
+    <rect x="191" y="126" width="8" height="48" fill="#d9dbe2"/><rect x="133" y="126" width="124" height="6" rx="3" fill="#fff" opacity=".3"/>
+    <rect x="133" y="126" width="124" height="48" rx="6" fill="none" stroke="#1c1d21" stroke-width="2.5"/>
+    <text x="164" y="160" text-anchor="middle" font-size="30" font-weight="900" fill="#1c1d21" font-family="Barlow Condensed, Arial Narrow, sans-serif">N</text>
+    <text x="226" y="160" text-anchor="middle" font-size="30" font-weight="900" fill="#fff" font-family="Barlow Condensed, Arial Narrow, sans-serif">S</text>
+    <path d="M133 188 H257 M133 183 V193 M257 183 V193" stroke="#1c1d21" stroke-width="1.2" opacity=".7"/>
+    <text x="195" y="208" text-anchor="middle" font-size="12" font-weight="600" letter-spacing=".9" fill="#55524a" font-family="IBM Plex Mono, monospace">KUZEY ▸ GÜNEY</text>
+  </svg></div>
+  <div class="dark row" style="gap:10px;height:38px;padding:0 12px"><span class="dot" id="lastDot" style="--c:#FF2E4D;--d:#b3152f;--ring:var(--panel);width:10px;height:10px"></span><span class="lbl" style="color:var(--mute)">SON KAYIT</span><span class="lbl" style="color:var(--cream);font-size:13px" id="lastText">—</span></div>
+  <button id="btnPlay" class="btn yel big" style="margin-top:14px" disabled><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l12-7z" fill="currentColor"/></svg>OYNA</button>
+  <button id="btnLevels" class="btn" style="margin-top:14px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>BÖLÜMLER</button>
+</div></div>
+
+<div id="scrLevels" class="scr ui"><div class="haz"></div><div class="col">
+  <div class="row" style="gap:14px;margin-top:6px"><button id="btnLvlBack" class="sq" aria-label="Geri"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div style="flex:1;font:900 44px/1 var(--cond);letter-spacing:.5px">BÖLÜMLER</div><div class="dark" style="font:700 16px var(--mono);padding:8px 12px" id="lvlCount">01/10</div></div>
+  <div id="lvlList"></div>
+</div></div>
+
+<div id="scrIntro" class="scr ui"><div class="haz"></div><div class="col">
+  <div class="row" style="justify-content:space-between;gap:10px"><span class="lbl" id="inNo">GÖREV 01 / 10</span><span class="lbl" id="inPat"></span></div>
+  <div class="big-name" id="inName"></div>
+  <div id="introMap"><canvas id="inCanvas" width="300" height="300"></canvas></div>
+  <div id="inWaves"></div>
+  <div class="tip" id="inTip"></div>
+  <div class="stats"><div class="dark"><span class="lbl" style="color:var(--mute)">SÜRE</span><b id="inTime"></b></div><div class="dark"><span class="lbl" style="color:var(--mute)">VİDA</span><b id="inCount"></b></div></div>
+  <button id="btnStart" class="btn yel"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l12-7z" fill="currentColor"/></svg>BAŞLA</button>
+</div></div>
+
+<div id="scrWon" class="scr ui"><div class="haz"></div><div class="col" style="padding-bottom:max(36px, env(safe-area-inset-bottom))">
+  <div class="bulb"></div>
+  <div class="receipt"><div>
+    <span class="lbl" style="color:var(--ink)">MAGNET CROWD · TEST RAPORU</span>
+    <div style="margin:10px 0 12px;border-top:2px dashed rgba(28,29,33,.4)"></div>
+    <div style="font:900 40px/.95 var(--cond);letter-spacing:.5px" id="wTitle"></div>
+    <div style="margin-top:12px">
+      <div class="rline"><span>TOPLANAN VİDA</span><i></i><span id="wVida"></span></div>
+      <div class="rline"><span>KALAN SÜRE</span><i></i><span id="wTime"></span></div>
+      <div class="rline"><span>DOLU KUTU</span><i></i><span id="wBins"></span></div>
+    </div>
+    <div style="margin-top:10px;display:flex;gap:6px" id="wDots"></div>
+    <div class="stamp" id="wStamp">GEÇTİ</div>
+    <div class="grow"></div>
+    <div class="lbl" id="wNext"></div>
+    <div class="bars" id="wBars"></div>
+    <div class="lbl" style="margin-top:4px;font-size:11px" id="wCode"></div>
+  </div></div>
+  <button id="btnNext" class="btn yel" style="margin-top:22px"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg><span id="btnNextT">SONRAKİ BÖLÜM</span></button>
+  <button id="btnWonLevels" class="btn" style="margin-top:16px;height:48px;font-size:20px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>BÖLÜMLER</button>
+</div></div>
+
+<div id="scrLost" class="scr ui night"><div class="haz"></div><div class="haz bot"></div><div class="col" style="--sh:#050607">
+  <div class="row" style="justify-content:space-between;margin-top:6px"><span class="lbl" style="color:var(--yel)">HATA · ZAMAN AŞIMI</span><span class="row" style="gap:8px"><span class="lbl" style="color:var(--mute)">DURDU</span><span class="dot" style="--c:#FF2E4D;--d:#b3152f;--ring:var(--panel);width:10px;height:10px"></span></span></div>
+  <div class="lost-t">SÜRE<br>DOLDU</div>
+  <div class="row" style="align-items:baseline;gap:14px;margin-top:28px"><span class="zero">0:00</span><span class="lbl" style="color:var(--mute)">KALAN SÜRE</span></div>
+  <div class="grow"></div>
+  <div class="row" style="justify-content:space-between;align-items:baseline;margin-bottom:10px"><span style="font:700 26px var(--mono);color:var(--cream)" id="lVida"></span><span class="lbl" style="color:var(--mute)">VİDA TESLİM</span></div>
+  <div class="seg" id="lSeg"></div>
+  <div style="margin-top:16px;font:500 13px var(--mono);color:#c9c5b8" id="lText"></div>
+  <div class="grow"></div>
+  <button id="btnRetry" class="btn yel"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4v4.5H9"/></svg>TEKRAR DENE</button>
+  <button id="btnLostMenu" class="btn" style="margin-top:16px;height:48px;font-size:20px">ANA MENÜ</button>
+</div></div>
+
+<div id="scrPause" class="scr ui"><div class="card"><div class="haz"></div>
+  <div class="row" style="justify-content:space-between;margin-top:4px"><span class="lbl">DURAKLATILDI</span><span class="lbl" id="pLevel"></span></div>
+  <div style="font:900 56px/.9 var(--cond);letter-spacing:-.5px">MOLA</div>
+  <button id="btnResume" class="btn yel"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l12-7z" fill="currentColor"/></svg>DEVAM</button>
+  <button id="btnRestart" class="btn" style="height:48px;font-size:20px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4v4.5H9"/></svg>YENİDEN BAŞLA</button>
+  <button id="btnPauseMenu" class="btn" style="height:48px;font-size:20px">ANA MENÜ</button>
+</div></div>
 <div id="toast"></div>
 <div id="err">Three.js yüklenemedi. İnternet bağlantınızı kontrol edip sayfayı yenileyin.</div>
 <script src="js/levelData.js"></script>
@@ -69,7 +247,7 @@ const { generatePattern, PILE } = window.MagnetPatterns;
 
 const CFG = {
   player: { color: 0, maxSpeed: 14, accel: 13, decel: 9, dragRatio: 0.14, deadZone: 0.05, exponent: 1.15, maxTilt: 0.45, tiltAccel: 0.018, tiltSpeed: 0.012 },
-  magnet: { coreRadius: 0.55, shellGap: 0.36, flatten: 0.72, jitter: 0.05, baseAttract: 3.4, attractPerShell: 0.45, lag: 0.05, capacity: 20 },
+  magnet: { coreRadius: 0.55, shellGap: 0.36, flatten: 0.72, jitter: 0.05, baseAttract: 3.4, attractPerShell: 0.45, lag: 0.05, capacity: Infinity }, // no carry limit: the magnet can pull every piece
   pull: { accel: 70, exponent: 1.7, gain: 2.4, base: 0.4, swirl: 0.4, anticipation: 0.06, hop: 3.2, maxSpeed: 22 },
   wrongPush: 6.5,
   pieceRadius: 0.3,
@@ -183,13 +361,21 @@ composer.addPass(new OutputPass());
 // Portrait screens see far less to the sides, so pull the camera back (and push the fog and
 // shadow area out with it) until roughly the same width of arena stays in view.
 let viewScale = 1;
+// A computer plays full-window (landscape); a phone plays portrait. A phone turned sideways
+// pauses the game and asks to be held upright again.
+const phoneSideways = () => IS_MOBILE && innerWidth > innerHeight * 1.05;
 function resize() {
-  const w = innerWidth, h = innerHeight, aspect = w / h;
+  const h = innerHeight, w = innerWidth, aspect = w / h;
+  document.documentElement.style.setProperty('--stage-w', w + 'px');
+  document.body.classList.toggle('desktop', !IS_MOBILE);
+  document.body.classList.toggle('sideways', phoneSideways());
+  if (phoneSideways()) try { pauseGame(); } catch {} // game state does not exist yet on the first call
   renderer.setSize(w, h); composer.setSize(w, h);
   camera.aspect = aspect;
-  camera.fov = aspect < 1 ? 50 : 42;
+  // Wide screens keep the same up-down reach the game had in portrait, and gain extra width.
+  camera.fov = aspect < 1 ? 50 : 44;
   camera.updateProjectionMatrix();
-  viewScale = aspect < 1 ? Math.min(1.75, 1 + (1 - aspect) * 1.25) : 1;
+  viewScale = aspect < 1 ? Math.min(1.75, 1 + (1 - aspect) * 1.25) : 1.12;
   scene.fog.near = 36 * viewScale; scene.fog.far = 80 * viewScale;
   if (typeof sun !== 'undefined') fitShadow();
 }
@@ -810,7 +996,7 @@ const tmpOne = new THREE.Vector3(1, 1, 1);
 // ---------- input ----------
 const input = { id: null, ox: 0, oy: 0, cx: 0, cy: 0 };
 const hint = document.getElementById('hint');
-if (IS_MOBILE) hint.textContent = 'Ekrana basıp sürükle · sadece aktif rengi topla, kutusuna götür';
+if (IS_MOBILE) hint.textContent = 'EKRANA BASIP SÜRÜKLE · SADECE AKTİF RENGİ TOPLA';
 
 // Magnetism: always on while a level is being played.
 const magnet = { level: 0 };
@@ -900,11 +1086,10 @@ const activeColor = () => game.waves[Math.min(game.wave, game.waves.length - 1)]
 const totalPieces = () => game.waves.reduce((a, w) => a + w.total, 0);
 const totalDelivered = () => game.waves.reduce((a, w) => a + Math.min(w.total, bins[w.color].count), 0);
 const hexOf = c => '#' + PALETTE[c].toString(16).padStart(6, '0');
-const chip = c => `<span style="color:${hexOf(c)}">&#9632;</span>`;
 
-const panel = document.getElementById('panel'), cardBody = document.getElementById('cardBody'), cardBtn = document.getElementById('cardBtn');
-const timerEl = document.getElementById('timer'), goalText = document.getElementById('goalText'), goalFill = document.getElementById('goalFill');
-const toastEl = document.getElementById('toast');
+
+const $ = id => document.getElementById(id);
+const toastEl = $('toast');
 let toastTimer = 0;
 function toast(text, color, ms = 1600) {
   toastEl.textContent = text; toastEl.style.color = color == null ? '' : '#' + color.toString(16).padStart(6, '0');
@@ -957,22 +1142,144 @@ function loadLevel(index) {
   fixSceneNormals(scene);
 }
 
-function showPanel(html, btn) { cardBody.innerHTML = html; cardBtn.textContent = btn; cardBtn.disabled = false; panel.classList.remove('hide'); }
-function showIntro() {
-  game.state = 'menu';
-  const L = game.level, [patternName, tip] = PATTERN_INFO[L.patternType];
-  const order = game.waves.map(w => `${chip(w.color)} ${NAMES[w.color]} <span style="opacity:.6">${w.total}</span>`).join(' &nbsp;→&nbsp; ');
-  const extras = [];
-  if (L.agitatorSpeed > 0) extras.push('Zemin dönüyor');
-  if (L.pattern?.spokes) extras.push('Taş duvarlara hızla çarparak kır');
-  showPanel(`<p style="opacity:.6;margin:0">Bölüm ${index1()} / ${LEVELS.length} · ${patternName}</p><h1>${L.levelName}</h1>
-    <p class="big">${totalPieces()} vida · ${L.timeLimit} saniye</p>
-    <p>${order}</p>
-    <p>${tip}${extras.length ? '<br>' + extras.join(' · ') : ''}</p>
-    <p style="opacity:.65">Mıknatıs sadece aktif rengi çeker · yanlış renge çarpmak −${CFG.balance.wrongPenalty} sn · en fazla ${M.capacity} vida taşırsın</p>`, 'Başla');
-}
+// ---------- screens (arayuz-tasarimi) ----------
+// Full-screen pages follow the "test lab" designs; the HUD sits over the 3D view while playing.
+const DARK = ['#b3152f', '#1550c4', '#b38900', '#00935f'];
+const SVG = (d, sz = 18, w = 2.6) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+  play: '<path d="M7 5v14l12-7z" fill="currentColor"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+};
+const dotHtml = (c, style = '') => `<span class="dot" style="--c:${hexOf(c)};--d:${DARK[c]};${style}"></span>`;
+const fmt = t => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const pad2 = n => String(n).padStart(2, '0');
+const upper = s => s.toLocaleUpperCase('tr-TR');
 const index1 = () => game.index + 1;
-function startLevel() { panel.classList.add('hide'); hint.style.opacity = 0; game.state = 'playing'; }
+const SCREEN_IDS = ['scrMenu', 'scrLevels', 'scrIntro', 'scrWon', 'scrLost', 'scrPause'];
+const hudBar = $('hudBar');
+let screen = 'scrMenu';
+function show(id) {
+  screen = id;
+  for (const k of SCREEN_IDS) $(k).classList.toggle('on', k === id);
+  hudBar.classList.toggle('on', id === null || id === 'scrPause');
+  document.activeElement?.blur?.();
+}
+// Every page but the pause overlay covers the whole view, so the 3D scene need not be drawn.
+const sceneHidden = () => screen !== null && screen !== 'scrPause';
+function stopInput() { keysDown.clear(); input.id = null; }
+
+// Piece totals per level, as the pattern generator actually places them (for the level list).
+let levelTotals = null;
+const levelTotal = i => (levelTotals ??= LEVELS.map(L => generatePattern(L, { spacing: CFG.balance.pieceSpacing }).pieces.length))[i];
+
+// Delivered progress as lit segments; each segment takes the colour of the wave it stands for.
+function segHtml(n) {
+  const tot = totalPieces(), lit = tot ? Math.round(totalDelivered() / tot * n) : 0;
+  let out = '';
+  for (let i = 0; i < n; i++) {
+    const at = (i + 0.5) / n * tot;
+    let acc = 0, c = game.waves[0]?.color ?? 0;
+    for (const w of game.waves) { c = w.color; acc += w.total; if (at < acc) break; }
+    out += i < lit ? `<span style="background:${hexOf(c)};box-shadow:0 0 6px ${hexOf(c)}"></span>` : '<span></span>';
+  }
+  return out;
+}
+
+function showMenu() {
+  game.state = 'menu'; stopInput();
+  const L = LEVELS[game.unlocked], c = L.colorWaves[0].color;
+  $('lastText').textContent = `BÖLÜM ${pad2(game.unlocked + 1)} · ${upper(L.levelName)}`;
+  $('lastDot').style.cssText = `--c:${hexOf(c)};--d:${DARK[c]};--ring:var(--panel);width:10px;height:10px`;
+  $('menuState').textContent = 'HAZIR';
+  $('menuLed').style.cssText = '--c:#00D98B;--d:#00935f;width:10px;height:10px';
+  $('btnPlay').disabled = false;
+  show('scrMenu');
+}
+
+function showLevels() {
+  game.state = 'menu'; stopInput();
+  $('lvlCount').textContent = `${pad2(game.unlocked + 1)}/${LEVELS.length}`;
+  $('lvlList').innerHTML = LEVELS.map((L, i) => {
+    const st = i < game.unlocked ? 'done' : i === game.unlocked ? 'cur' : 'lock';
+    const dots = [...new Set(L.colorWaves.map(w => w.color))].map(c => dotHtml(c)).join('');
+    const end = st === 'done' ? `<span class="ok">${SVG(ICON.check, 15, 3.2)}</span>`
+      : st === 'cur' ? `<span class="ok" style="background:var(--yel);color:var(--ink)">${SVG(ICON.play, 13)}</span>`
+      : `<span class="ok" style="background:none;color:var(--ink2)">${SVG(ICON.lock, 16, 2.4)}</span>`;
+    return `<button class="lvl ${st === 'done' ? '' : st}" data-i="${i}"${st === 'lock' ? ' disabled' : ''}>
+      <span class="n">${pad2(i + 1)}</span><span class="nm"><b>${upper(L.levelName)}</b><i>${fmt(L.timeLimit)} · ${levelTotal(i)} VİDA</i></span>
+      <span class="dots">${dots}</span>${end}</button>`;
+  }).join('');
+  show('scrLevels');
+  $('lvlList').querySelector('.cur')?.scrollIntoView({ block: 'nearest' });
+}
+
+function playFrom(i) { loadLevel(i); showIntro(); }
+
+// Top-down sketch of the pool and its pieces for the briefing page.
+function drawIntroMap() {
+  const box = $('introMap'), cv = $('inCanvas');
+  cv.style.width = cv.style.height = '0px';
+  const size = Math.max(80, Math.min(box.clientWidth, box.clientHeight, 320)), dpr = Math.min(2, devicePixelRatio || 1);
+  cv.style.width = cv.style.height = size + 'px';
+  cv.width = cv.height = Math.round(size * dpr);
+  const g = cv.getContext('2d'), h = size / 2, k = (h - 8) / pool.r;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, size, size);
+  const shape = (r) => {
+    g.beginPath();
+    if (pool.shape === 'hexagon') { for (let i = 0; i < 6; i++) { const a = Math.PI / 6 + i * Math.PI / 3; g.lineTo(h + Math.cos(a) * r, h + Math.sin(a) * r); } g.closePath(); }
+    else if (pool.shape === 'roundedSquare') { const q = r * 0.9; g.roundRect(h - q, h - q, q * 2, q * 2, r * 0.3); }
+    else g.arc(h, h, r, 0, Math.PI * 2);
+  };
+  shape(h - 2); g.fillStyle = '#cfc4ae'; g.fill();
+  shape(h - 8); g.fillStyle = '#f7f2e8'; g.fill();
+  g.strokeStyle = '#1c1d21'; g.lineWidth = 2; g.stroke();
+  g.fillStyle = 'rgba(28,29,33,.55)';
+  for (const b of barriers) for (const br of b.bricks) { const p = br.position; g.fillRect(h + p.x * k - 1.6, h + p.z * k - 1.6, 3.2, 3.2); }
+  const pr = Math.max(1.6, Math.min(3.2, 0.32 * k));
+  for (const p of loose) {
+    g.beginPath(); g.arc(h + p.x * k, h + p.z * k, pr, 0, Math.PI * 2);
+    g.fillStyle = hexOf(p.color); g.fill();
+  }
+  g.lineWidth = 1; g.strokeStyle = 'rgba(28,29,33,.35)';
+  bins.forEach((b, c) => { if (!b.active) return; g.beginPath(); g.roundRect(h + b.x * k - 7, h + b.z * k - 7, 14, 14, 3); g.fillStyle = hexOf(c); g.fill(); g.strokeStyle = '#1c1d21'; g.lineWidth = 2; g.stroke(); });
+}
+
+function showIntro() {
+  game.state = 'menu'; stopInput();
+  const L = game.level, [patternName, tip] = PATTERN_INFO[L.patternType];
+  $('inNo').textContent = `GÖREV ${pad2(index1())} / ${LEVELS.length}`;
+  $('inPat').textContent = upper(patternName);
+  const name = upper(L.levelName);
+  $('inName').textContent = name;
+  $('inName').style.fontSize = name.length > 12 ? 'clamp(44px, 14vw, 64px)' : name.length > 8 ? 'clamp(52px, 18vw, 80px)' : '';
+  $('inWaves').innerHTML = L.colorWaves.map((w, i) => `<div class="wave"><span class="k">${i + 1}</span>${dotHtml(w.color, 'width:14px;height:14px')}
+    <b>${upper(NAMES[w.color])}</b>${w.gate ? `<span class="gate">${SVG(ICON.lock, 12, 2.8)}KAPI</span>` : ''}<span class="cnt">${game.waves[i].total} VİDA</span></div>`).join('');
+  const extras = [];
+  if (L.agitatorSpeed > 0) extras.push('Zemin dönüyor.');
+  if (L.pattern?.spokes) extras.push('Taş duvarlara hızla çarparak kır.');
+  extras.push(`Yanlış renge çarpmak −${CFG.balance.wrongPenalty} sn.`);
+  $('inTip').textContent = `${tip} ${extras.join(' ')}`;
+  $('inTime').textContent = fmt(L.timeLimit);
+  $('inCount').textContent = totalPieces();
+  show('scrIntro');
+  drawIntroMap();
+}
+
+let hintTimer = 0;
+function startLevel() {
+  show(null); game.state = 'playing';
+  if (IS_MOBILE) window.screen.orientation?.lock?.('portrait').catch(() => {}); // only honoured in fullscreen / installed apps
+  hint.style.opacity = 0.75; clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { hint.style.opacity = 0; }, 4000);
+}
+function pauseGame() {
+  if (game.state !== 'playing') return;
+  game.state = 'paused'; stopInput();
+  $('pLevel').textContent = `BÖLÜM ${index1()}/${LEVELS.length}`;
+  show('scrPause');
+}
+function resumeGame() { if (game.state === 'paused') { show(null); game.state = 'playing'; } }
 
 function completeWave() {
   const w = game.waves[game.wave];
@@ -994,30 +1301,68 @@ function completeWave() {
 addEventListener('LevelCompleted', () => {
   const next = game.index + 1, last = next >= LEVELS.length;
   if (!last && next > game.unlocked) { game.unlocked = next; localStorage.setItem(SAVE_KEY, String(next)); }
-  const secs = Math.ceil(game.timeLeft);
-  showPanel(last
-    ? `<h1>Tüm bölümler bitti!</h1><p class="big">${game.level.levelName} · ${secs} sn kaldı</p><p>10 havuzun hepsini temizledin.</p>`
-    : `<h1>Bölüm ${index1()} tamam!</h1><p class="big">${totalDelivered()} vida · ${secs} sn kaldı</p><p>Sıradaki: ${LEVELS[next].levelName}</p>`,
-    last ? 'Baştan başla' : 'Sonraki bölüm');
+  const L = game.level, full = game.waves.filter(w => bins[w.color].count >= w.total).length;
+  $('wTitle').innerHTML = `BÖLÜM ${pad2(index1())}<br>${upper(L.levelName)}`;
+  $('wVida').textContent = `${totalDelivered()}/${totalPieces()}`;
+  $('wTime').textContent = fmt(game.timeLeft);
+  $('wBins').textContent = `${full}/${game.waves.length}`;
+  $('wDots').innerHTML = game.waves.map(w => dotHtml(w.color)).join('');
+  $('wNext').textContent = last ? 'TÜM BÖLÜMLER TAMAM ▸ 10/10' : `SIRADAKİ ▸ ${upper(LEVELS[next].levelName)}`;
+  $('btnNextT').textContent = last ? 'BAŞTAN BAŞLA' : 'SONRAKİ BÖLÜM';
+  // A barcode that is the same for the same level and remaining time.
+  let seed = (index1() * 7919 + Math.ceil(game.timeLeft) * 104729) >>> 0, bars = '';
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  for (let x = 0; x < 230;) { const w = 1 + Math.floor(rnd() * 4), gap = 2 + Math.floor(rnd() * 2); bars += `<span style="width:${w}px;margin-right:${gap}px"></span>`; x += w + gap; }
+  $('wBars').innerHTML = bars;
+  $('wCode').textContent = `MC-${String(index1()).padStart(4, '0')}-${Math.ceil(game.timeLeft)}`;
+  const stamp = $('wStamp'); stamp.style.animation = 'none'; void stamp.offsetWidth; stamp.style.animation = '';
+  // Let the last pieces land in their bin before the report covers the view.
+  setTimeout(() => { if (game.state === 'won') show('scrWon'); }, 700);
 });
 function failLevel() {
-  game.state = 'lost'; keysDown.clear(); input.id = null;
-  showPanel(`<h1>Süre doldu</h1><p class="big">${totalDelivered()} / ${totalPieces()} vida</p><p>${game.level.levelName} yeniden kurulacak.</p>`, 'Tekrar dene');
+  game.state = 'lost'; stopInput();
+  $('lVida').textContent = `${totalDelivered()} / ${totalPieces()}`;
+  $('lSeg').innerHTML = segHtml(24);
+  $('lText').textContent = `${game.level.levelName} yeniden kurulacak.`;
+  show('scrLost');
 }
-function onCardButton() {
-  if (game.state === 'menu') startLevel();
-  else if (game.state === 'won') { loadLevel((game.index + 1) % LEVELS.length); showIntro(); }
-  else if (game.state === 'lost') { loadLevel(game.index); showIntro(); }
-}
-cardBtn.addEventListener('pointerdown', e => e.stopPropagation());
-cardBtn.addEventListener('click', onCardButton);
+
+const on = (id, fn) => $(id).addEventListener('click', fn);
+on('btnPlay', () => playFrom(game.unlocked));
+on('btnLevels', showLevels);
+on('btnLvlBack', showMenu);
+$('lvlList').addEventListener('click', e => { const b = e.target.closest('.lvl'); if (b && !b.disabled) playFrom(+b.dataset.i); });
+on('btnStart', startLevel);
+on('btnNext', () => playFrom((game.index + 1) % LEVELS.length));
+on('btnWonLevels', showLevels);
+on('btnRetry', () => playFrom(game.index));
+on('btnLostMenu', showMenu);
+on('btnPause', pauseGame);
+on('btnResume', resumeGame);
+on('btnRestart', () => playFrom(game.index));
+on('btnPauseMenu', showMenu);
+// Taps on the interface must not start the drag joystick underneath.
+for (const el of document.querySelectorAll('.ui')) el.addEventListener('pointerdown', e => e.stopPropagation());
+
+const PRIMARY = { scrMenu: 'btnPlay', scrIntro: 'btnStart', scrWon: 'btnNext', scrLost: 'btnRetry', scrPause: 'btnResume' };
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') && game.state !== 'playing') { e.preventDefault(); onCardButton(); return; }
+  if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') {
+    if (game.state === 'playing') return;
+    e.preventDefault();
+    if (!e.repeat && screen === 'scrLevels') playFrom(game.unlocked);
+    else if (!e.repeat && PRIMARY[screen] && !$(PRIMARY[screen]).disabled) $(PRIMARY[screen]).click();
+    return;
+  }
   if (e.repeat) return;
+  if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (game.state === 'playing') pauseGame();
+    else if (game.state === 'paused') resumeGame();
+    else if (e.code === 'Escape' && (screen === 'scrLevels' || screen === 'scrIntro')) showMenu();
+  }
   // Test shortcuts: N = next level, R = rebuild this level.
-  if (e.code === 'KeyN') { keysDown.clear(); loadLevel((game.index + 1) % LEVELS.length); showIntro(); }
-  else if (e.code === 'KeyR') { keysDown.clear(); loadLevel(game.index); showIntro(); }
+  else if (e.code === 'KeyN') playFrom((game.index + 1) % LEVELS.length);
+  else if (e.code === 'KeyR') playFrom(game.index);
 });
 function updateGame(dt) {
   if (game.state !== 'playing') return;
@@ -1026,16 +1371,24 @@ function updateGame(dt) {
   if (w && bins[w.color].count >= w.total) completeWave();
   if (game.state === 'playing' && game.timeLeft <= 0) failLevel();
 }
+const hudCache = {};
+const setHtml = (id, html) => { if (hudCache[id] !== html) { hudCache[id] = html; $(id).innerHTML = html; } };
 function drawGameHud() {
-  const t = Math.ceil(game.timeLeft), mm = Math.floor(t / 60), ss = String(t % 60).padStart(2, '0');
-  timerEl.innerHTML = `${mm}:${ss}<small>Level ${index1()} / ${LEVELS.length}</small>`;
-  timerEl.classList.toggle('low', game.state === 'playing' && game.timeLeft <= 10);
-  const d = totalDelivered(), tot = totalPieces();
-  goalText.textContent = `Vida: ${d} / ${tot}`;
-  goalFill.style.width = `${tot ? Math.min(100, d / tot * 100) : 0}%`;
+  if (screen !== null && screen !== 'scrPause') return;
+  const tm = $('hTimer');
+  setHtml('hTimer', `<b>${fmt(game.timeLeft)}</b><span class="lbl" style="color:var(--mute)">BÖLÜM ${index1()}/${LEVELS.length}</span>`);
+  tm.classList.toggle('low', game.state === 'playing' && game.timeLeft <= 10);
+  setHtml('hVidaN', `${totalDelivered()}/${totalPieces()}`);
+  setHtml('hSeg', segHtml(12));
+  const c = activeColor(), up = game.waves.slice(game.wave + 1).map(w => dotHtml(w.color)).join('');
+  setHtml('hPill', `${dotHtml(c)}<span>AKTİF · ${upper(NAMES[c])}</span>${up ? `<span class="up">${up}</span>` : ''}`);
+  const n = shell.pieces.length, isFull = n >= M.capacity;
+  const comboText = combo.n > 1 && performance.now() - combo.last < 1400 ? ` · KOMBO x${combo.n}` : '';
+  setHtml('hCarry', `TAŞINAN ${n}${isFull ? ' · DOLU ▸ KUTUYA GÖTÜR' : ''}${comboText}`);
+  $('hCarry').classList.toggle('full', isFull);
 }
 loadLevel(game.unlocked);
-showIntro();
+showMenu();
 
 // ---------- simulation ----------
 const R = CFG.pieceRadius, P = CFG.pull, G = 16, STACK = PILE.stack;
@@ -1202,7 +1555,6 @@ function simulate(dt) {
 }
 
 // ---------- loop ----------
-const hud = document.getElementById('hud');
 const FRAME_MS = 1000 / QUALITY.targetFps;
 let last = performance.now(), hudTimer = 0, frames = 0, fps = QUALITY.targetFps, slowWindows = 0;
 function adaptResolution() {
@@ -1235,25 +1587,20 @@ function frame(now) {
   last = elapsed >= FRAME_MS && elapsed < FRAME_MS * 2 ? now - (elapsed - FRAME_MS) : now;
   const dt = Math.min(elapsed / 1000, 0.05);
   {
-    simulate(dt); updateGame(dt); updateCamera(dt); drawStick(); drawGameHud(); composer.render();
+    if (game.state !== 'paused') simulate(dt);
+    updateGame(dt); updateCamera(dt); drawStick(); drawGameHud();
+    if (!sceneHidden()) composer.render();
     frames++; hudTimer += elapsed / 1000;
     if (hudTimer > 0.5) {
       fps = Math.round(frames / hudTimer); frames = 0; hudTimer = 0;
       adaptResolution();
-      const comboText = combo.n > 1 && performance.now() - combo.last < 1400 ? ` &nbsp; Kombo x${combo.n}` : '';
-      const waveText = game.waves.map((w, i) => {
-        const got = Math.min(w.total, bins[w.color].count), cur = i === game.wave;
-        return `<span style="${cur ? 'font-weight:800' : 'opacity:.6'}">${chip(w.color)} ${got}/${w.total}${got >= w.total ? ' ✓' : ''}</span>`;
-      }).join(' &nbsp;');
-      const n = shell.pieces.length, isFull = n >= M.capacity;
-      hud.innerHTML = `<b>Level ${index1()} / ${LEVELS.length}</b> · ${game.level.levelName}<br>${waveText}<br>Aktif: ${chip(activeColor())} ${NAMES[activeColor()]} &nbsp; Taşınan: <span style="${isFull ? 'color:#FF2E4D' : ''}">${n}/${M.capacity}${isFull ? ' DOLU – kutuya götür' : ''}</span>${comboText} &nbsp; <span style="opacity:.55">${fps} FPS</span>`;
     }
   }
 }
 requestAnimationFrame(frame);
 document.addEventListener('visibilitychange', () => { last = performance.now(); input.id = null; keysDown.clear(); });
 addEventListener('error', () => { errBox.style.display = 'flex'; });
-window.__magnet = { player, loose, shell, absorb, magnet, bins, flying, game, barriers, pool, turntable, piecePool, brickPool, loadLevel, startLevel, LEVELS, renderer, composer, bloom, grade, scene, camera };
+window.__magnet = { showMenu, showLevels, playFrom, pauseGame, failLevel, player, loose, shell, absorb, magnet, bins, flying, game, barriers, pool, turntable, piecePool, brickPool, loadLevel, startLevel, LEVELS, renderer, composer, bloom, grade, scene, camera };
 </script>
 <script>
 // A failed module import never reaches the module's own error handler, so check from outside.
