@@ -23,14 +23,35 @@
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     return ctx;
   }
+  // iOS Safari mutes Web Audio when the ringer switch is on silent, unless the page also plays an
+  // <audio> element (or declares a "playback" audio session). Do both, from inside a gesture.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  let keepAlive = null;
+  function silentLoop() {
+    if (keepAlive) return;
+    try {
+      const n = 8000, b = new Uint8Array(44 + n), v = new DataView(b.buffer), w = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
+      w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+      b.fill(128, 44);
+      keepAlive = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' })));
+      keepAlive.loop = true; keepAlive.volume = 0.01; keepAlive.setAttribute('playsinline', '');
+      keepAlive.play().catch(() => { keepAlive = null; });
+    } catch { keepAlive = null; }
+  }
   function unlock() {
     if (!ensure()) return;
-    if (ctx.state === 'suspended') ctx.resume().then(applyMusic, () => {}); else applyMusic();
+    silentLoop();
+    if (ctx.state !== 'running') ctx.resume().then(applyMusic, () => {}); else applyMusic();
+    // A silent one-sample buffer inside the gesture finishes the unlock on older iOS versions.
+    try { const s = ctx.createBufferSource(); s.buffer = ctx.createBuffer(1, 1, 22050); s.connect(ctx.destination); s.start(0); } catch {}
   }
-  for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, unlock, { capture: true, passive: true });
+  // iOS only counts touchend / click as an unlocking gesture (not touchstart / pointerdown), and the
+  // context can fall back to "suspended" or "interrupted" later, so keep retrying on every gesture.
+  for (const ev of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown']) addEventListener(ev, unlock, { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => {
     if (!ctx) return;
-    if (document.hidden) ctx.suspend().catch(() => {}); else ctx.resume().catch(() => {});
+    if (document.hidden) { ctx.suspend().catch(() => {}); keepAlive?.pause(); } else { ctx.resume().catch(() => {}); keepAlive?.play().catch(() => {}); }
   });
 
   const ready = () => enabled && ctx && ctx.state === 'running';
